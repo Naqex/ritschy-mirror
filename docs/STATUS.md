@@ -11,7 +11,7 @@
 |---|---|
 | Upstream repository | `https://github.com/RitschyRigz/ritschy-mirror` |
 | Baseline commit SHA | `d9ca2cf` (`tag: v1.3.2`, `fix: v1.3.2 — SDR-Quelle wurde massiv zu dunkel gespiegelt`) |
-| `upstream` remote | `https://github.com/RitschyRigz/ritschy-mirror.git` (fetch & push configured; pushing to upstream strictly prohibited) |
+| `upstream` remote | `https://github.com/RitschyRigz/ritschy-mirror.git` (fetch); `pushurl` set to `no_push` (pushes to upstream disabled) |
 | `origin` remote | **Unset** (renamed legacy `origin` → `upstream`; `origin` will be set to `https://github.com/Naqex/ritschy-mirror.git` once fork creation/verification succeeds) |
 | `main` branch | `d9ca2cf` (`[upstream/main]`, untouched) |
 | `develop` branch | `d9ca2cf` (created at baseline; awaiting Phase 0–2 gate merge) |
@@ -33,7 +33,7 @@
 
 | Workstream | Owner | Owned Paths | Status |
 |---|---|---|---|
-| Git/GitHub & Governance Docs | `repo-ops` | `AGENTS.md`, `docs/PROJECT_CHARTER.md`, `docs/RISK_REGISTER.md`, `docs/ROADMAP.md`, `docs/STATUS.md` | **In progress / Committing** on `spike/phase0-2-audit-baseline` |
+| Git/GitHub & Governance Docs | `repo-ops` | `AGENTS.md`, `docs/PROJECT_CHARTER.md`, `docs/RISK_REGISTER.md`, `docs/ROADMAP.md`, `docs/STATUS.md` | **Committed** on `spike/phase0-2-audit-baseline` (pending verifier sign-off & merge/push) |
 | Phase 0 Upstream Audit | `auditor` | `docs/UPSTREAM_AUDIT.md` | Running in isolated worktree (`swarm-auditor-97a44e58`) |
 | Phase 1 Hardware & Baseline Benchmarks | `perf-bench` | `benchmarks/**`, `docs/BASELINE_BENCHMARK.md`, `docs/TEST_MATRIX.md` | Running in isolated worktree (`swarm-perf-bench-0e425bc8`) |
 | Phase 2 Architecture, ADRs & Spikes | `arch-proto` | `spikes/**`, `docs/UPSTREAM_ARCHITECTURE.md`, `docs/ARCHITECTURE.md`, `docs/ADR/*`, `docs/COLOR_PIPELINE.md`, `docs/AUDIO_PIPELINE.md`, `docs/PERFORMANCE.md` | Running in isolated worktree (`swarm-arch-proto-25f7543b`) |

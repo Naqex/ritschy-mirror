@@ -20,7 +20,7 @@
 
 | Item | Rule / Value |
 |---|---|
-| `upstream` remote | `https://github.com/RitschyRigz/ritschy-mirror.git` (read/fetch only — **NEVER push to `upstream`**) |
+| `upstream` remote | `https://github.com/RitschyRigz/ritschy-mirror.git` (read/fetch only; `pushurl` set to `no_push` — **NEVER push to `upstream`**) |
 | `origin` remote | Must point **only** to verified `https://github.com/Naqex/ritschy-mirror.git` (leave unset until verified) |
 | `main` | Untouched upstream baseline pinned at `d9ca2cf` |
 | `develop` | Integration branch branched from `d9ca2cf` for verified Naqex Mirror changes |
