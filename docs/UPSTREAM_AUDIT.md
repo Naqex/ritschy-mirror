@@ -32,7 +32,7 @@
 | SDR gamma & transfer-function correctness (v1.3.2) | **v1.3.2 fix verified; edge bugs remain** | v1.3.2 (`Shaders.cs:98-109`, `Renderer.cs:126, 242-247`) correctly fixes the double-gamma bug (`SrcIsLinear = 1`, `SrcScale = 1f`, `SrcPeak = 1f` skips tonemapping for SDR). Remaining edge bug: `pow(max(col, 1e-6), 1/Gamma)` lifts pure black when `Gamma > 1` ([P1-05](#p1-05)). |
 | Tone-mapping algorithms | **Defect found** | [P1-05](#p1-05). `TmBt2390` (`Shaders.cs:78-84`) is actually Extended Reinhard on luminance (`L*(1+L/wp^2)/(1+L)`), compressing `1.0` paperwhite to `~0.52`; `TmAces` ignores `wp` (`SrcPeak`). |
 | Display identification | **Defects found** | [P1-10](#p1-10), [P2-06](#p2-06), [P2-07](#p2-07). CCD `QueryDisplayConfig` lacks `ERROR_INSUFFICIENT_BUFFER` retry and overwrites duplicate clone GDI names; `dock.html` diverges from `MirrorEngine.ResolveSelection` on disconnected displays. |
-| Device-loss recovery | **Defects found** | [P0-02](#p0-02), [P0-08](#p0-08), [P1-04](#p1-04). `Present` ignores `DXGI_ERROR_DEVICE_REMOVED`/`RESET`; `RenderThreadMain` treats permanent setup errors as transient `Lost` for 22.75 s; `WindowCapture` `Recreate` mutates `_poolW/_poolH` before succeeding. |
+| Device-loss recovery | **Defects found** | [P0-02](#p0-02), [P0-08](#p0-08), [P1-04](#p1-04). `Present` ignores `DXGI_ERROR_DEVICE_REMOVED`/`RESET`; `RenderThreadMain` treats permanent setup errors as transient `Lost` for 19.75 s; `WindowCapture` `Recreate` mutates `_poolW/_poolH` before succeeding. |
 | COM lifetime & threading | **Defects found** | [P0-08](#p0-08), [P1-06](#p1-06), [P1-07](#p1-07), [P1-08](#p1-08). `RunSession` lacks `try/finally` around setup COM objects; `Stop()` nulls `_thread` after 4 s timeout while thread can still be alive; `WindowCapture` leaks `_d3dDevice` on ctor failure and never unsubscribes `_item.Closed`. |
 | Config polling | **Defects found** | [P0-05](#p0-05), [P2-02](#p2-02). Non-atomic `File.WriteAllText` vs `MirrorConfig.Load` race resets live config to defaults; `MergePatch` wipes config on transient parse/IO failure; polling tied to frame count rather than elapsed time. |
 | Mouse-hook overhead | **v1.2.1 thread isolation verified; bugs remain** | [P1-08](#p1-08). Dedicated `MirrorMouseHook` thread avoids vsync throttling (`Win32Window.cs:124-146`), but `SetCursorPos` clamps outside virtual desktop back into `_blockRect`, thread queue sync is missing before `PostThreadMessage`, hook failure is silent, and `PtrToStructure` runs per mouse event. |
@@ -88,7 +88,7 @@ Running the compiled `RitschyMirror.exe` (via Explorer double-click, Start Menu 
 ### 2.5 Unhandled Pre-Loop Exceptions & Silent `catch {}` Blocks
 - `Program.cs` registers no `Application.ThreadException` or `AppDomain.CurrentDomain.UnhandledException` handler. Any exception inside `TrayContext` constructor (e.g., `AppIcon.LoadStatus` failure, `NotifyIcon` shell failure, corrupt resource) kills the `WinExe` process with zero log output in `mirror.log`.
 - `MirrorEngine.EnumerateDisplays()` (`MirrorEngine.cs:500-542`) catches **all** exceptions (`line 539`) and returns an empty list, hiding the actual DXGI/COM failure behind `"Keine Displays gefunden"`.
-- `RenderThreadMain()` (`MirrorEngine.cs:165-172`) treats **every** exception thrown in `RunSession()` setup (e.g., `DuplicateOutput1` returning `DXGI_ERROR_UNSUPPORTED`/`E_ACCESSDENIED`, `CreateItemForWindow` throwing `UnauthorizedAccessException` for an elevated window, missing `d3dcompiler_47.dll`, or `CreateSwapChainForHwnd` failure) as transient `SessionResult.Lost`, retrying 8 times over **22.75 seconds** (`250+500+1000+2000+4000+5000+5000+5000 ms`) before silently stopping with an error the UI never shows.
+- `RenderThreadMain()` (`MirrorEngine.cs:165-172`) treats **every** exception thrown in `RunSession()` setup (e.g., `DuplicateOutput1` returning `DXGI_ERROR_UNSUPPORTED`/`E_ACCESSDENIED`, `CreateItemForWindow` throwing `UnauthorizedAccessException` for an elevated window, missing `d3dcompiler_47.dll`, or `CreateSwapChainForHwnd` failure) as transient `SessionResult.Lost`, retrying 8 times over **19.75 seconds** (`250+500+1000+2000+4000+4000+4000+4000 ms` — note `MirrorEngine.cs:188` shifts at most `1 << 4 = 16`, capping backoff at `4000 ms` despite the `"max 5 s"` comment on line 187) before silently stopping with an error the UI never shows.
 
 ### 2.6 Rendering Failure / Blank Window / Zero-Frame Spin
 - `Win32Window` (`Win32Window.cs:59, 77`) calls `ShowWindow(Hwnd, SW_SHOW)` with `hbrBackground = IntPtr.Zero` before `Renderer` clears or presents frame 0.
@@ -424,7 +424,7 @@ Running the compiled `RitschyMirror.exe` (via Explorer double-click, Start Menu 
 
 ---
 
-#### <a id="p0-08"></a>P0-08: Unprotected `RunSession()` Setup Leaks DXGI/D3D11 COM Objects & `Win32Window` on Exception, and Retries Permanent Errors for 22.75 s
+#### <a id="p0-08"></a>P0-08: Unprotected `RunSession()` Setup Leaks DXGI/D3D11 COM Objects & `Win32Window` on Exception, and Retries Permanent Errors for 19.75 s
 
 - **Severity:** P0 (COM resource leak / ghost HWND / delayed error reporting)
 - **Locations:**
@@ -453,15 +453,15 @@ Running the compiled `RitschyMirror.exe` (via Explorer double-click, Start Menu 
 - **Technical Explanation:**
   1. `RunSession()` creates `factory`, `adapters`, `displays` (`IDXGIOutput6`), `device`, `context`, `capture`, `window`, and `renderer` without a `try { ... } finally { ... }` cleanup block. Cleanup only runs at lines `442-452` if the loop is reached and exited cleanly.
   2. If **any** step in `RunSession()` throws (e.g., `DuplicateOutput1` throws `E_ACCESSDENIED` or `DXGI_ERROR_UNSUPPORTED`, `WindowCapture` throws `UnauthorizedAccessException` on an elevated window, `Renderer` throws on HLSL compile or `CreateSwapChainForHwnd`), every previously created COM object (`IDXGIFactory2`, `IDXGIAdapter1[]`, `IDXGIOutput6[]`, `ID3D11Device`, `ID3D11DeviceContext`, `ICaptureSource`) and any created `Win32Window` (`HWND` already shown via `ShowWindow` at `Win32Window.cs:77`!) is **leaked**.
-  3. Worse, `RenderThreadMain()` classifies every caught exception as `SessionResult.Lost`, repeating the leaking setup **9 times** (1 initial + 8 retries with exponential backoff `250+500+1000+2000+4000+5000+5000+5000 = 22.75 s`) even for permanent errors (`DXGI_ERROR_UNSUPPORTED`, `E_ACCESSDENIED`, `UnauthorizedAccessException`), overwriting `LastError` at line 182 with a generic retry-exhausted message instead of the root cause!
+  3. Worse, `RenderThreadMain()` classifies every caught exception as `SessionResult.Lost`, repeating the leaking setup **9 times** (1 initial + 8 retries with exponential backoff `250+500+1000+2000+4000+4000+4000+4000 = 19.75 s`; note `MirrorEngine.cs:188` caps `1 << Math.Min(consecutive - 1, 4)` at `4000 ms` despite the `"max 5 s"` comment on line 187) even for permanent errors (`DXGI_ERROR_UNSUPPORTED`, `E_ACCESSDENIED`, `UnauthorizedAccessException`), overwriting `LastError` at line 182 with a generic retry-exhausted message instead of the root cause!
   4. Similarly, in `WindowCapture` constructor (`WindowCapture.cs:60-63`), if `CreateItemForWindow` or `StartSession` throws, `_d3dDevice` from line 60 is never disposed.
 - **Reproduction / Measurement Method:**
   1. Select an elevated Administrator window (e.g., an elevated CMD or admin game) in `window` mode from unelevated `RitschyMirror.exe` and start mirroring; or force `DuplicateOutput1` failure (e.g. RDP session).
-  2. Observe `mirror.log`: `RunSession()` logs 9 full device/enumeration cycles over ~22.75 s before stopping, leaking `ID3D11Device`/DXGI handles on every iteration.
+  2. Observe `mirror.log`: `RunSession()` logs 9 full device/enumeration cycles over ~19.75 s before stopping, leaking `ID3D11Device`/DXGI handles on every iteration.
 - **Proposed Mitigation:**
   - Wrap `RunSession()` resources in `try/finally` (or local `using`/null-safe cleanup helper) so `renderer`, `window`, `capture`, `context`, `device`, `displays`, `adapters`, and `factory` are deterministically disposed on any early throw.
   - Wrap `WindowCapture` constructor setup in `try/catch` to dispose `_d3dDevice` / `StopSession()` on failure.
-  - Classify permanent HRESULTs (`E_ACCESSDENIED`, `DXGI_ERROR_UNSUPPORTED`, `UnauthorizedAccessException`, shader compile failures) as `SessionResult.Fatal` (no 22.75 s retry loop) while preserving the specific root-cause message in `LastError`.
+  - Classify permanent HRESULTs (`E_ACCESSDENIED`, `DXGI_ERROR_UNSUPPORTED`, `UnauthorizedAccessException`, shader compile failures) as `SessionResult.Fatal` (no 19.75 s retry loop) while preserving the specific root-cause message in `LastError`.
 
 ---
 
@@ -640,7 +640,7 @@ Running the compiled `RitschyMirror.exe` (via Explorer double-click, Start Menu 
   5. **`WindowCapture` HDR detection fails on minimized/moved windows:** `MirrorEngine.cs:298-302` checks the midpoint `(cx, cy)` of `GetWindowRect` only once at session start (`WindowCapture.RefreshSourceState` at `WindowCapture.cs:154` is a no-op). If the window is minimized at startup (`GetWindowRect` returns `(-32000, -32000)`), `winHdr` stays `false` permanently; moving a window between HDR and SDR monitors or toggling Windows HDR mid-session leaves the wrong color path active.
   6. **SDR ACM risk & absent HDR output mode:** `Capture.cs:58-60` and `MirrorEngine.cs:240-241` treat `RgbFullG10NoneP709` unconditionally as HDR without inspecting `MaxLuminance` / `MaxFullFrameLuminance` (Windows 11 Auto Color Management on an SDR monitor can compose in `G10NoneP709` with SDR luminance). Meanwhile `Renderer.cs:127` hardcodes `OutputIsHdr = 0` and never calls `IDXGISwapChain3.SetColorSpace1`.
 - **Reproduction / Measurement Method:**
-  1. Render a synthetic 200-nit (`2.5, 2.5, 2.5` scRGB) white patch on an HDR monitor with `source_peak_nits=1000, target_paperwhite=200, operator=bt2390`: `PSMain` outputs linear `0.52` (~192 sRGB) instead of `~1.0` / knee-preserved white.
+  1. Render a synthetic 200-nit (`2.5, 2.5, 2.5` scRGB) white patch on an HDR monitor with `source_peak_nits=1000, target_paperwhite=200, operator=bt2390`: `PSMain` outputs linear `0.52` (`LinearToSrgb(0.52) = 0.7484`, i.e., `~191/255` sRGB) instead of `~1.0` / knee-preserved white.
   2. Paint pure `0.0` black on an SDR source and set `gamma = 3.0`: output pixel reads `~25/255` instead of `0/255`.
   3. Minimize an HDR window, start mirror in `window` mode, then restore it: `mirror.log` records `HDR=False`.
 - **Proposed Mitigation:**
@@ -1162,7 +1162,7 @@ if (pr.Failure && pr.Code != DxgiStatusOccluded)
 2. **`SettingsForm.cs:53-87`**:
    - Add a persistent status/diagnostic label in the bottom bar (or top of `_panel`) polling `_engine.IsRunning` and `_engine.LastError` (plus a disabled/warning badge when `Preflight()` is invalid, e.g., disconnected source/target monitor, missing window, or `src == dst`).
 3. **`ControlAgent.cs:126-129`**:
-   - Run `_engine.Preflight()` in `POST /start` (requiring `method == "POST"`): if `preflightErr != null`, return `409 Conflict` / `200` with `error = preflightErr` and `running = false` rather than spawning a doomed thread.
+   - Run `_engine.Preflight()` in `POST /start` (requiring `method == "POST"`): if `preflightErr != null`, return HTTP `200` with `StatusObject()` (`running = false`, `error = preflightErr`) — matching `web/dock.html:130` (`if (!r.ok) throw ...` which otherwise triggers `"Agent nicht erreichbar"`), or update `dock.html`'s `api()` to read error JSON before throwing if using `409 Conflict`.
 4. **`web/dock.html:236-272`**:
    - In `applyStatus(st)`, render `st.error` visibly in `#conn` (`<span class="err">${escapeHtml(st.error)}</span>`) whenever `st.error` is non-empty.
    - In `syncMonitorSelection` (`line 236-245`), when `key`/`label` is configured but missing from `displays`, prepend a disabled `<option value="">⚠ Nicht verbunden: ...</option>` and set `selectedIndex = 0` instead of silently selecting display `0`.
