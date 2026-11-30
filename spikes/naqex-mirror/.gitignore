@@ -1,0 +1,5 @@
+/target/
+/.local/
+*.local.json
+*.key
+*.log

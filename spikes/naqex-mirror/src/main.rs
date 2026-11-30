@@ -1,0 +1,193 @@
+mod audio;
+mod config;
+mod pcm;
+mod supervisor;
+mod transport;
+mod ui;
+mod video;
+
+fn main() {
+    if let Err(error) = execute() {
+        eprintln!("Naqex Mirror: {error}");
+        if std::env::args().len() == 1 {
+            use windows::core::{w, PCWSTR};
+            use windows::Win32::UI::WindowsAndMessaging::*;
+            let message: Vec<u16> = error.encode_utf16().chain(Some(0)).collect();
+            unsafe {
+                MessageBoxW(
+                    None,
+                    PCWSTR(message.as_ptr()),
+                    w!("Naqex Mirror"),
+                    MB_OK | MB_ICONERROR,
+                );
+            }
+        }
+        std::process::exit(1);
+    }
+}
+
+fn execute() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--help") {
+        println!("Naqex Mirror · native prototype\n\
+          No arguments: open settings (does not auto-start capture/audio).\n\
+          --inventory: list active displays and playback devices; no private IDs.\n\
+          --ui-smoke: create settings and exit without starting workers.\n\
+          --config FILE: use explicit local JSON config.\n\
+          --run video|bridge|network|process-capture|endpoint-capture --seconds N: bounded diagnostic run (1..3600).\n\
+          --list-windows: list window titles/PIDs for local configuration.\n\
+          --write-default FILE: create local config only if absent.\n\
+          No drivers, firewall rules or global settings are modified.");
+        return Ok(());
+    }
+    if args.iter().any(|arg| arg == "--inventory") {
+        println!("DISPLAY INVENTORY (identities must be selected explicitly)");
+        for (index, display) in video::list_displays()?.iter().enumerate() {
+            println!(
+                "{}: {} | {}×{} | HDR={}",
+                index + 1,
+                display.label,
+                display.width,
+                display.height,
+                display.hdr
+            );
+        }
+        println!("AUDIO INVENTORY");
+        for device in audio::list_devices()? {
+            println!(
+                "{}{}",
+                device.name,
+                if device.is_default { " [default]" } else { "" }
+            );
+        }
+        return Ok(());
+    }
+    if args.iter().any(|arg| arg == "--list-windows") {
+        for (pid, title, source) in ui::application_windows() {
+            println!("PID={pid} source={source} {title}");
+        }
+        return Ok(());
+    }
+    let value = |flag: &str| -> Result<Option<String>, String> {
+        if let Some(index) = args.iter().position(|arg| arg == flag) {
+            Ok(Some(
+                args.get(index + 1)
+                    .filter(|value| !value.starts_with("--"))
+                    .ok_or_else(|| format!("Thiếu giá trị {flag}."))?
+                    .clone(),
+            ))
+        } else {
+            Ok(None)
+        }
+    };
+    if let Some(path) = value("--write-default")? {
+        let path = std::path::PathBuf::from(path);
+        if path.exists() {
+            return Err("File đã tồn tại; không ghi đè.".into());
+        }
+        config::Config::default().save(&path)?;
+        println!("Default local configuration created; no worker started.");
+        return Ok(());
+    }
+    let path = value("--config")?
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(config::default_path);
+    let _instance = Instance::acquire()?;
+    if let Some(mode) = value("--run")? {
+        let seconds: u64 = value("--seconds")?
+            .ok_or("Diagnostic run requires --seconds.")?
+            .parse()
+            .map_err(|_| "Invalid duration.")?;
+        if !(1..=3600).contains(&seconds) {
+            return Err("Duration must be 1..3600 seconds.".into());
+        }
+        let mut config = config::Config::load(&path)?;
+        if let Some(pid) = value("--process-id")? {
+            config.return_process_id = pid.parse().map_err(|_| "Invalid process ID.")?;
+        }
+        if mode == "video" {
+            let source = value("--source")?
+                .ok_or("Video diagnostic requires explicit --source display name.")?;
+            let target = value("--target")?
+                .ok_or("Video diagnostic requires explicit --target display name.")?;
+            let displays = video::list_displays()?;
+            let resolve = |value: String| -> Result<String, String> {
+                if value.starts_with("window:") {
+                    return Ok(value);
+                }
+                let candidates: Vec<_> = displays
+                    .iter()
+                    .filter(|display| display.name == value || display.label == value)
+                    .collect();
+                if candidates.len() != 1 {
+                    return Err(
+                        "Display name is absent or ambiguous; use the settings selector.".into(),
+                    );
+                }
+                Ok(candidates[0].name.clone())
+            };
+            config.source_display = resolve(source)?;
+            config.target_display = resolve(target)?;
+        }
+        let mut job = match mode.as_str() {
+            "video" => supervisor::Job::video(&config)?,
+            "bridge" => supervisor::Job::bridge(&config)?,
+            "network" => supervisor::Job::network(&config)?,
+            "endpoint-capture" => supervisor::Job::diagnostic_capture(&config, true)?,
+            "process-capture" => supervisor::Job::diagnostic_capture(&config, false)?,
+            _ => return Err("Unknown run mode.".into()),
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+        while std::time::Instant::now() < deadline && !job.is_stopping() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            job.poll();
+        }
+        let early = job.is_stopping();
+        job.request_stop();
+        while !job.finished() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        job.poll();
+        println!(
+            "{}\n{}\n{}\n{}",
+            job.status,
+            job.video_stats.summary(),
+            job.audio_stats.summary(),
+            job.network_stats.summary()
+        );
+        if early {
+            return Err("Worker exited before diagnostic duration; see status above.".into());
+        }
+        return Ok(());
+    }
+    ui::run(path, args.iter().any(|arg| arg == "--ui-smoke"))
+}
+
+struct Instance(windows::Win32::Foundation::HANDLE);
+impl Instance {
+    fn acquire() -> Result<Self, String> {
+        use windows::{
+            core::w,
+            Win32::{
+                Foundation::{GetLastError, ERROR_ALREADY_EXISTS},
+                System::Threading::CreateMutexW,
+            },
+        };
+        let handle = unsafe { CreateMutexW(None, false, w!("Local\\NaqexMirrorNativePrototype")) }
+            .map_err(|_| "Không tạo được khóa ứng dụng.".to_string())?;
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            unsafe {
+                let _ = windows::Win32::Foundation::CloseHandle(handle);
+            }
+            return Err("Naqex Mirror đang chạy; mở cửa sổ từ tray trước.".into());
+        }
+        Ok(Self(handle))
+    }
+}
+impl Drop for Instance {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}

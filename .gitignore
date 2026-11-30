@@ -3,6 +3,7 @@ bin/
 obj/
 publish/
 *.user
+.tmp/
 
 # Release artifacts (installer is attached to GitHub Releases, not committed)
 installer/out/

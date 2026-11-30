@@ -1,6 +1,8 @@
 # Rewrite recommendation for the dual-PC capture setup
 
-Date: 2026-11-30. Status: **Recommendation for owner review; implementation not started.**
+Date: 2026-11-30. Status: **Owner approved execution; runnable native prototype
+implemented, hardware acceptance pending.** See [current status](STATUS.md) and
+[implementation evidence](NATIVE_IMPLEMENTATION.md) for the current result.
 
 ## Scope and decision
 
@@ -82,8 +84,9 @@ resampling -> WASAPI HDMI playback endpoint -> same HDMI cable -> capture card.
 5. Optional application-only audio on supported Windows builds, after system audio
    works reliably; optional remote control only with explicit secure configuration.
 
-Keep scene composition, video encoding, virtual drivers, and network transport
-outside the initial rewrite. Keep upstream history, MIT license, and attribution.
+Keep scene composition, video encoding, virtual drivers, and network video
+transport outside the rewrite. The later owner-approved scope includes selected-
+app audio return over LAN. Keep upstream history, MIT license, and attribution.
 
 ## Evidence and unresolved gates
 

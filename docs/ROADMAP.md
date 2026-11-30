@@ -1,7 +1,10 @@
 # Roadmap — Naqex Mirror (Phases 0–10)
 
 > **Note on Root `ROADMAP.md`:** The repository root [`ROADMAP.md`](../ROADMAP.md) is preserved verbatim as the upstream `RitschyMirror` (`v1.0.2`–`v1.3.2`) historical roadmap and backlog. This document (`docs/ROADMAP.md`) defines the phased **Naqex Mirror** engineering roadmap starting from upstream baseline `d9ca2cf`.
-> **Current Active Scope:** **Phases 0–2** (Audit, Baseline Benchmarking, Architecture & Prototypes). Target stack choices for Phases 3–10 depend on accepted Phase 2 ADRs (`docs/ADR/ADR-0001` through `ADR-0005`).
+> **Current Active Scope:** Owner authorized Rust implementation on 2026-11-30.
+> A runnable prototype is isolated under `spikes/naqex-mirror/`; see
+> [STATUS.md](STATUS.md) and [NATIVE_IMPLEMENTATION.md](NATIVE_IMPLEMENTATION.md).
+> Phase0-2 gates remain incomplete; the prototype is not a promoted replacement.
 
 ---
 

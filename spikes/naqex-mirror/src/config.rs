@@ -1,0 +1,284 @@
+use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    #[default]
+    Gaming,
+    Secondary,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub version: u32,
+    pub role: Role,
+    pub source_display: String,
+    pub target_display: String,
+    pub fps: u32,
+    pub paper_white: f32,
+    pub source_peak: f32,
+    pub layout: String,
+    pub hdmi_device: String,
+    pub listening_device: String,
+    pub game_gain: f32,
+    pub return_gain: f32,
+    pub return_process_id: u32,
+    pub network_bind: String,
+    pub network_peer: String,
+    pub jitter_ms: u32,
+    pub network_key: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            role: Role::Gaming,
+            source_display: String::new(),
+            target_display: String::new(),
+            fps: 60,
+            paper_white: 200.0,
+            source_peak: 1000.0,
+            layout: "fit".into(),
+            hdmi_device: String::new(),
+            listening_device: String::new(),
+            game_gain: 1.0,
+            return_gain: 1.0,
+            return_process_id: 0,
+            network_bind: "127.0.0.1:48080".into(),
+            network_peer: "127.0.0.1:48081".into(),
+            jitter_ms: 30,
+            network_key: String::new(),
+        }
+    }
+}
+
+pub fn key_from_hex(input: &str) -> Result<[u8; 32], String> {
+    if input.len() != 64 || !input.is_ascii() {
+        return Err("Khóa ghép nối phải có đúng 64 ký tự hex.".into());
+    }
+    let mut key = [0; 32];
+    for (index, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&input[index * 2..index * 2 + 2], 16)
+            .map_err(|_| "Khóa ghép nối không hợp lệ.".to_string())?;
+    }
+    if key.iter().all(|&byte| byte == 0) {
+        return Err("Không dùng khóa toàn số 0.".into());
+    }
+    Ok(key)
+}
+
+pub fn key_to_hex(key: &[u8; 32]) -> String {
+    key.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+impl Config {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.version != 1 {
+            return Err("Phiên bản cấu hình chưa được hỗ trợ.".into());
+        }
+        if !matches!(self.fps, 30 | 60 | 120) {
+            return Err("FPS phải là 30, 60 hoặc 120.".into());
+        }
+        if !self.paper_white.is_finite()
+            || !(80.0..=500.0).contains(&self.paper_white)
+            || !self.source_peak.is_finite()
+            || !(80.0..=10000.0).contains(&self.source_peak)
+        {
+            return Err("Thông số độ sáng HDR không hợp lệ.".into());
+        }
+        if !matches!(self.layout.as_str(), "fit" | "stretch" | "top_strip") {
+            return Err("Bố cục phải là fit, stretch hoặc top_strip.".into());
+        }
+        for gain in [self.game_gain, self.return_gain] {
+            if !gain.is_finite() || !(0.0..=1.0).contains(&gain) {
+                return Err("Âm lượng phải từ 0 đến 100%.".into());
+            }
+        }
+        if !(10..=200).contains(&self.jitter_ms) {
+            return Err("Buffer mạng phải từ 10 đến 200 ms.".into());
+        }
+        Ok(())
+    }
+
+    pub fn network(&self) -> Result<(SocketAddr, SocketAddr, [u8; 32]), String> {
+        let bind: SocketAddr = self
+            .network_bind
+            .parse()
+            .map_err(|_| "Địa chỉ máy này phải có dạng IP:cổng.".to_string())?;
+        let peer: SocketAddr = self
+            .network_peer
+            .parse()
+            .map_err(|_| "Địa chỉ máy kia phải có dạng IP:cổng.".to_string())?;
+        if bind.port() == 0
+            || peer.port() == 0
+            || bind == peer
+            || peer.ip().is_unspecified()
+            || peer.ip().is_multicast()
+            || bind.ip().is_multicast()
+        {
+            return Err("Địa chỉ ghép nối không hợp lệ hoặc trùng nhau.".into());
+        }
+        if bind.is_ipv4() != peer.is_ipv4() {
+            return Err("Hai địa chỉ phải cùng IPv4 hoặc IPv6.".into());
+        }
+        Ok((bind, peer, key_from_hex(self.network_key.trim())?))
+    }
+
+    pub fn load(path: &Path) -> Result<Self, String> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let content = std::fs::read(path).map_err(|_| "Không đọc được cấu hình.".to_string())?;
+        if content.len() > 65536 {
+            return Err("Cấu hình quá lớn.".into());
+        }
+        let mut config: Self = serde_json::from_slice(&content)
+            .map_err(|_| "Cấu hình JSON không hợp lệ; giữ file hiện tại để sửa.".to_string())?;
+        config.validate()?;
+        // HWNDs and process IDs can be reused by unrelated apps after restart.
+        // Prototype display IDs are GDI names rather than replug-stable identities.
+        config.source_display.clear();
+        config.target_display.clear();
+        config.return_process_id = 0;
+        Ok(config)
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        self.validate()?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|_| "Không tạo được thư mục cấu hình.".to_string())?;
+        }
+        let bytes =
+            serde_json::to_vec_pretty(self).map_err(|_| "Không tạo được JSON.".to_string())?;
+        let temp = path.with_extension("tmp");
+        {
+            use std::io::Write;
+            let mut file = std::fs::File::create(&temp)
+                .map_err(|_| "Không ghi được cấu hình tạm.".to_string())?;
+            file.write_all(&bytes)
+                .and_then(|_| file.sync_all())
+                .map_err(|_| "Không hoàn tất ghi cấu hình.".to_string())?;
+        }
+        // MoveFileEx replaces atomically, preserving the last valid config until the write succeeds.
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let from: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
+        let to: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        unsafe {
+            MoveFileExW(
+                PCWSTR(from.as_ptr()),
+                PCWSTR(to.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        }
+        .map_err(|_| "Không thay được cấu hình hiện tại.".to_string())
+    }
+}
+
+pub fn default_path() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local"));
+    base.join("NaqexMirror").join("config.local.json")
+}
+
+pub fn validate_audio_process(pid: u32) -> Result<(), String> {
+    use windows::core::PWSTR;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    if pid == 0 || pid == std::process::id() {
+        return Err("Chọn một ứng dụng phát tiếng khác.".into());
+    }
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+        .map_err(|_| "Ứng dụng không còn chạy hoặc không đọc được danh tính.".to_string())?;
+    let mut name = [0u16; 32768];
+    let mut size = name.len() as u32;
+    let result = unsafe {
+        QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(name.as_mut_ptr()),
+            &mut size,
+        )
+    };
+    unsafe {
+        let _ = windows::Win32::Foundation::CloseHandle(handle);
+    }
+    result.map_err(|_| "Không xác nhận được ứng dụng gửi tiếng.".to_string())?;
+    let name = String::from_utf16_lossy(&name[..size as usize]);
+    let base = name
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(
+        base.as_str(),
+        "obs64.exe" | "obs32.exe" | "naqex-mirror.exe"
+    ) {
+        return Err(
+            "Không gửi tiếng OBS hoặc Naqex Mirror về PC chính; chọn Discord/ứng dụng gốc.".into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn defaults_do_not_enable_network_or_pick_displays() {
+        let config = Config::default();
+        assert!(config.validate().is_ok());
+        assert!(config.network().is_err());
+        assert!(config.source_display.is_empty() && config.target_display.is_empty());
+    }
+    #[test]
+    fn rejects_invalid_key_without_echoing_secret() {
+        for key in ["é".repeat(32), "0".repeat(64), "z".repeat(64)] {
+            let error = key_from_hex(&key).unwrap_err();
+            assert!(!error.contains(&key));
+        }
+        let key = [0xa5; 32];
+        assert_eq!(key_from_hex(&key_to_hex(&key)).unwrap(), key);
+    }
+    #[test]
+    fn rejects_unbounded_gain_and_invalid_network() {
+        let mut config = Config {
+            return_gain: f32::NAN,
+            ..Default::default()
+        };
+        assert!(config.validate().is_err());
+        config.return_gain = 1.0;
+        config.network_key = key_to_hex(&[1; 32]);
+        config.network_peer = config.network_bind.clone();
+        assert!(config.network().is_err());
+        config.network_peer = "127.0.0.1:48081".into();
+        assert!(config.network().is_ok());
+    }
+    #[test]
+    fn reload_requires_reselection_of_display_window_and_process() {
+        let path =
+            std::env::temp_dir().join(format!("naqex-config-test-{}.json", std::process::id()));
+        let config = Config {
+            source_display: "window:12345".into(),
+            target_display: "display:test".into(),
+            return_process_id: 42,
+            ..Default::default()
+        };
+        config.save(&path).unwrap();
+        let restored = Config::load(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(restored.source_display.is_empty() && restored.target_display.is_empty());
+        assert_eq!(restored.return_process_id, 0);
+    }
+}
