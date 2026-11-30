@@ -185,9 +185,10 @@ Windows render-path activity, not physical HDMI delivery.
 
 Owner initially reported no meter activity in OBS, then reported meter activity
 when manually playing a video through Dell audio. They clarified that the output
-was Dell (an intervening mention of Monitor was corrected). This establishes
-receiver meter activity by owner observation; hearing/recording the received
-content and continuous A/V synchronization are still unverified. Do not conclude
+was Dell (an intervening mention of Monitor was corrected). This reports receiver
+meter activity by owner observation; the screenshot correction below limits its
+interpretation. Hearing/recording the received content and continuous A/V
+synchronization are still unverified. Do not conclude
 that the initial silence proved a bad adapter or incorrect endpoint.
 
 Owner confirms the card loop-out feeds a Dell through HDMI-to-VGA. An analog
@@ -208,6 +209,52 @@ account names, or credentials are recorded here. **Full audio acceptance pending
 
 References: [OBS capture-source audio options](https://obsproject.com/kb/video-capture-sources),
 [Microsoft SAPI output selection](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ms723596(v=vs.85)).
+
+## Receiver screenshot correction and return-audio discussion (2026-11-30)
+
+The owner's later OBS Video Capture Device Properties photo shows Use custom
+audio device enabled with **Microphone Array (Intel Smart Sound Technology)**
+selected. **Digital Audio Interface (USB3 Digital Audio)** is available in the
+same dropdown and is the appropriate capture-card audio candidate to test.
+The photo does not establish how the separate test source was configured.
+Consequently, earlier blinking meters could have been microphone activity;
+do not promote those observations to confirmed HDMI reception.
+
+The receiver should select the USB3 digital input, then configure monitoring in
+the main OBS Settings -> Audio -> Advanced -> Monitoring Device, choosing the
+laptop speakers/headphones. Enable monitoring on one intended card audio source
+in Advanced Audio Properties. Capture audio only receives audio; monitoring is
+the separate path that lets the operator hear it. Still require recognizable
+test content or a short recording from the card to verify reception.
+
+Owner additionally requests discussion, **before implementation**, of hearing
+Discord/other secondary-PC playback on the main PC. Recommend a wired-LAN return
+audio path, with Wi-Fi as a separately measured option. Proposed initial audio
+format: stereo PCM 48 kHz/16-bit (1.536 Mbit/s payload before network overhead),
+with bounded buffering, timestamps/sequences and device-clock drift handling.
+Transport/library and any network permissions remain design work, not deployed
+capabilities. No new service, driver or network rule has been installed.
+
+Routing must use mix-minus: main-PC game/selected audio -> HDMI -> receiver OBS;
+secondary-PC selected applications (e.g. Discord) -> LAN -> main USB playback.
+Do not capture the entire main USB mix after adding the return stream, and do not
+send OBS's monitored capture-card game sound back to the main PC. Use explicit
+process selection/exclusion or separate buses; Microsoft process-loopback APIs
+support include/exclude process trees on supported Windows builds. The original
+endpoint-loopback-only proposal remains suitable only for the one-way case.
+
+Owner states the main mic stays on the main PC and the secondary PC also has its
+own mic. Main-mic injection into secondary-PC Discord is **not resolved by the
+return playback path** and has not been approved/implemented as a virtual input.
+Keep microphone routing distinct from playback monitoring in the design.
+
+This is a proposed audio scope extension to discuss with the owner; it does not
+authorize starting the rewrite or supersede acceptance gates. Target latency,
+Wi-Fi reliability, capture exclusion and feedback prevention remain unmeasured.
+
+References: [OBS source audio options](https://obsproject.com/kb/video-capture-sources),
+[Microsoft process loopback](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/),
+[existing UDP/PCM audio-over-IP example, VBAN](https://vb-audio.com/Voicemeeter/vban.htm).
 
 ## Primary references checked
 
