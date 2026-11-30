@@ -1,16 +1,43 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod audio;
 mod config;
 mod input_share;
 mod pcm;
+mod startup;
 mod supervisor;
 mod transport;
 mod ui;
 mod video;
 
 fn main() {
+    let cli = std::env::args().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--help"
+                | "--run"
+                | "--inventory"
+                | "--list-windows"
+                | "--write-default"
+                | "--input-status"
+                | "--ui-smoke"
+        )
+    });
+    if cli {
+        unsafe {
+            let _ = windows::Win32::System::Console::AttachConsole(
+                windows::Win32::System::Console::ATTACH_PARENT_PROCESS,
+            );
+        }
+    }
     if let Err(error) = execute() {
         eprintln!("Naqex Mirror: {error}");
-        if std::env::args().len() == 1 {
+        if !std::env::args().any(|arg| {
+            matches!(
+                arg.as_str(),
+                "--run" | "--inventory" | "--ui-smoke" | "--write-default" | "--input-status"
+            )
+        }) {
             use windows::core::{w, PCWSTR};
             use windows::Win32::UI::WindowsAndMessaging::*;
             let message: Vec<u16> = error.encode_utf16().chain(Some(0)).collect();
@@ -34,13 +61,16 @@ fn execute() -> Result<(), String> {
           No arguments: open settings (does not auto-start capture/audio).\n\
           --inventory: list active displays and playback devices; no private IDs.\n\
           --ui-smoke: create settings and exit without starting workers.\n\
+          --show: open settings even when hidden startup is enabled.\n\
+          --startup: Windows sign-in entrypoint; never starts capture/audio.\n\
+          --quit: stop workers and exit the running desktop app.\n\
           --input-status: report PowerToys installation, not peer connectivity.\n\
           --input-settings: open Mouse Without Borders pairing/settings.\n\
           --config FILE: use explicit local JSON config.\n\
           --run video|bridge|network|process-capture|endpoint-capture --seconds N: bounded diagnostic run (1..3600).\n\
           --list-windows: list window titles/PIDs for local configuration.\n\
           --write-default FILE: create local config only if absent.\n\
-          No drivers, firewall rules or global settings are modified.");
+          Windows startup is opt-in and applies only to the current user.");
         return Ok(());
     }
     if args.iter().any(|arg| arg == "--input-status") {
@@ -49,6 +79,9 @@ fn execute() -> Result<(), String> {
     }
     if args.iter().any(|arg| arg == "--input-settings") {
         return input_share::open_settings();
+    }
+    if args.iter().any(|arg| arg == "--quit") {
+        return ui::request_exit();
     }
     if args.iter().any(|arg| arg == "--inventory") {
         println!("DISPLAY INVENTORY (identities must be selected explicitly)");
@@ -102,7 +135,13 @@ fn execute() -> Result<(), String> {
     let path = value("--config")?
         .map(std::path::PathBuf::from)
         .unwrap_or_else(config::default_path);
-    let _instance = Instance::acquire()?;
+    let diagnostic = args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--run" | "--ui-smoke"));
+    let Some(instance) = Instance::acquire(diagnostic, args.iter().any(|arg| arg == "--startup"))?
+    else {
+        return Ok(());
+    };
     if let Some(mode) = value("--run")? {
         let seconds: u64 = value("--seconds")?
             .ok_or("Diagnostic run requires --seconds.")?
@@ -170,34 +209,68 @@ fn execute() -> Result<(), String> {
         }
         return Ok(());
     }
-    ui::run(path, args.iter().any(|arg| arg == "--ui-smoke"))
+    ui::run(
+        path,
+        args.iter().any(|arg| arg == "--ui-smoke"),
+        args.iter().any(|arg| arg == "--show"),
+        instance.show_event,
+    )
 }
 
-struct Instance(windows::Win32::Foundation::HANDLE);
+struct Instance {
+    mutex: windows::Win32::Foundation::HANDLE,
+    show_event: windows::Win32::Foundation::HANDLE,
+}
 impl Instance {
-    fn acquire() -> Result<Self, String> {
+    fn acquire(diagnostic: bool, startup: bool) -> Result<Option<Self>, String> {
         use windows::{
             core::w,
             Win32::{
-                Foundation::{GetLastError, ERROR_ALREADY_EXISTS},
-                System::Threading::CreateMutexW,
+                Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS},
+                System::Threading::{CreateEventW, CreateMutexW, SetEvent},
             },
         };
         let handle = unsafe { CreateMutexW(None, false, w!("Local\\NaqexMirrorNativePrototype")) }
             .map_err(|_| "Không tạo được khóa ứng dụng.".to_string())?;
-        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        let show_event =
+            match unsafe { CreateEventW(None, false, false, w!("Local\\NaqexMirrorShowSettings")) }
+            {
+                Ok(event) => event,
+                Err(error) => {
+                    unsafe {
+                        let _ = CloseHandle(handle);
+                    }
+                    return Err(format!("Không tạo được tín hiệu mở ứng dụng: {error}"));
+                }
+            };
+        if exists {
+            let result = if diagnostic {
+                Err("Naqex Mirror đang chạy; thoát ứng dụng trước khi kiểm tra.".into())
+            } else if !startup {
+                unsafe { SetEvent(show_event) }
+                    .map_err(|e| e.to_string())
+                    .map(|_| None)
+            } else {
+                Ok(None)
+            };
             unsafe {
-                let _ = windows::Win32::Foundation::CloseHandle(handle);
+                let _ = CloseHandle(handle);
+                let _ = CloseHandle(show_event);
             }
-            return Err("Naqex Mirror đang chạy; mở cửa sổ từ tray trước.".into());
+            return result;
         }
-        Ok(Self(handle))
+        Ok(Some(Self {
+            mutex: handle,
+            show_event,
+        }))
     }
 }
 impl Drop for Instance {
     fn drop(&mut self) {
         unsafe {
-            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+            let _ = windows::Win32::Foundation::CloseHandle(self.mutex);
+            let _ = windows::Win32::Foundation::CloseHandle(self.show_event);
         }
     }
 }

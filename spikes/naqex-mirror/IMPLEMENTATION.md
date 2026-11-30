@@ -4,6 +4,14 @@ Owner authorized implementation on 2026-11-30. Follow root AGENTS.md; preserve
 the upstream program, MIT license and attribution. This directory is the isolated
 native prototype until Phase 0-2 verification is complete, not a claim of release.
 
+Version0.3.0 desktop UI uses four pages and explicit display/window/fullscreen
+source selection. Fullscreen filters monitor-covering windows; WGC remains the
+capture backend. `startup.rs` owns the optional current-user HKCU Run value;
+`ui.rs` owns tray lifecycle, DPI layout and close behavior. Startup/preferences
+do not auto-start video/audio. Release GUI uses the Windows subsystem and an
+embedded Common Controls activation manifest written to the per-user cache.
+Video/audio transport contracts below remain unchanged.
+
 ## Integration ownership
 
 Root coordinator owns Cargo.toml, main.rs, pcm.rs, config.rs, video.rs, ui.rs,

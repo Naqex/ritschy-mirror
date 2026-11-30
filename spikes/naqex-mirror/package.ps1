@@ -24,7 +24,7 @@ try {
         $content = [IO.File]::ReadAllText((Join-Path $PSScriptRoot ('..\..\docs\' + $document))).Replace('../spikes/naqex-mirror/README.md', '../README.md').Replace('../spikes/naqex-mirror/INPUT_SHARING.md', '../INPUT_SHARING.md')
         [IO.File]::WriteAllText((Join-Path $kitDocs $document), $content, [Text.UTF8Encoding]::new($false))
     }
-    $launcher = "Start-Process -FilePath (Join-Path `$PSScriptRoot 'naqex-mirror.exe') -WindowStyle Normal`r`n"
+    $launcher = "Start-Process -FilePath (Join-Path `$PSScriptRoot 'naqex-mirror.exe') -ArgumentList '--show' -WindowStyle Normal`r`n"
     [IO.File]::WriteAllText((Join-Path $destination 'Start-Mirror.ps1'), $launcher, [Text.UTF8Encoding]::new($false))
     $manifest = [ordered]@{
         Product = 'Naqex Mirror native prototype'

@@ -253,6 +253,9 @@ impl Job {
     pub fn is_stopping(&self) -> bool {
         self.stop.load(Ordering::Acquire)
     }
+    pub fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
+    }
     pub fn request_stop(&self) {
         self.stop.store(true, Ordering::Release);
     }

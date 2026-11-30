@@ -1,7 +1,7 @@
 # Chuột và bàn phím giữa hai máy
 
 Naqex Mirror mở trang Mouse Without Borders của Microsoft PowerToys bằng nút
-**Chuột/phím hai máy** hoặc `naqex-mirror.exe --input-settings`. PowerToys xử lý
+**Kết nối → Mở Mouse Without Borders** hoặc `naqex-mirror.exe --input-settings`. PowerToys xử lý
 hook chuột/phím và kết nối trực tiếp giữa hai máy. Luồng này độc lập với video,
 HDMI và audio UDP; đóng Mirror không dừng PowerToys. Thoát PowerToys từ tray để
 dừng chia sẻ input. Đây là tích hợp provider ngoài, không phải engine Rust mới.

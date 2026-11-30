@@ -5,12 +5,15 @@ the preserved RitschyMirror application, **not a production replacement yet**.
 Derived capture/colour approach: RitschyMirror, Copyright (c) 2026 RitschyRigz,
 MIT. The repository's original license and attribution remain applicable.
 
-Version 0.2.0 uses direct UDP protocol v2. Update both machines together; the
-earlier encrypted protocol is intentionally no longer supported.
+Version 0.3.0 adds the redesigned desktop UI and startup/tray preferences.
+Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
+unsupported. New preference fields are compatible with old configuration files,
+but a saved 0.3.0 config should not be reopened using the old 0.2.0 executable.
 
 ## Build and run
 
-For the portable kit, run `Start-Mirror.ps1` or `naqex-mirror.exe` on each machine.
+For the portable kit, run `Start-Mirror.ps1` to always show settings, or
+`naqex-mirror.exe` to respect the saved hidden-start preference.
 No installer is required. The Cargo commands below are for the source checkout.
 
 On the current host, use the installed GNU toolchain (no new toolchain required):
@@ -28,18 +31,40 @@ Source displays/windows and secondary audio processes must be selected anew
 after reopening the app, because this prototype does not persist stable device/
 process identities safely across topology changes or Windows ID reuse.
 
+## Giao diện và chạy nền
+
+- **Hình ảnh:** chọn **Màn hình**, **Cửa sổ** hoặc **Ứng dụng toàn màn hình**,
+  sau đó chọn nguồn và **Màn hình xuất** riêng. Chế độ toàn màn hình lọc những cửa
+  sổ đang phủ hết màn hình và dùng WGC; không phải game hook, không tự chuyển game
+  sang fullscreen hoặc theo cửa sổ foreground. Nếu game độc quyền không hiện trong
+  danh sách, dùng nguồn Màn hình. Đầu ra vẫn phủ màn capture như trước.
+- **Âm thanh:** **Truyền qua HDMI** và **Nhận âm thanh** trên máy chính;
+  máy phụ chọn ứng dụng rồi **Gửi âm thanh**. Thanh âm lượng áp dụng ngay.
+- **Kết nối:** địa chỉ hai máy, bộ đệm âm thanh và **Mở Mouse Without Borders**.
+- **Cài đặt:** khởi động cùng Windows, khởi động ẩn và hành vi nút X. Bấm
+  **Lưu cài đặt** để lưu. Đóng xuống khay giữ các luồng đang chạy; **Thoát ứng dụng**
+  trong menu chuột phải biểu tượng khay sẽ dừng luồng và thoát hẳn.
+
+Mặc định X thu xuống khay; khởi động cùng Windows và khởi động ẩn đều tắt.
+Khởi động cùng Windows chỉ đăng ký `NaqexMirror` trong HKCU Run của người dùng
+hiện tại, kèm đường dẫn cấu hình; không cần quyền admin hay service. Tắt tùy chọn
+này rồi lưu để xóa đăng ký. Đăng nhập Windows không tự bắt đầu truyền hình/âm thanh.
+Nếu Windows không tạo được biểu tượng khay, app giữ cửa sổ hiện để không bị kẹt ẩn.
+Mở app lần nữa gọi lại cửa sổ đang chạy; khi Windows gọi startup lần hai, app không
+làm bật cửa sổ ẩn. Cửa sổ co giãn theo DPI và cuộn khi thiếu chiều cao.
+
 ## PC gaming
 
-1. Select PC gaming. Choose the source screen/window and the capture-card output
+1. Select **Máy chính**. Choose the source type, screen/window and capture-card output
    (the existing Dell passthrough output, not the source itself).
 2. Select the HDMI audio output and the USB speaker/headphone listening output.
    Keep USB speakers as the Windows default. The app rejects HDMI as default to
    prevent a direct signal plus a duplicate. Apps explicitly routed to HDMI can
    still create duplicate audio; leave game/app playback on the local speakers.
-3. Bật mirror starts the picture. Gửi tiếng HDMI starts the process-loopback
+3. **Bắt đầu truyền hình** starts the picture. **Truyền qua HDMI** starts the process-loopback
    audio bridge, which excludes the app's own output (including LAN playback).
 4. To hear the secondary machine, configure the local/peer IP:port addresses,
-   select listening speakers and choose Bật audio LAN.
+   select listening speakers and choose **Nhận âm thanh**.
 
 The card and Dell see the same picture. Stopping mirroring returns the Dell to
 the extended desktop, which the card also sees. Use the OBS privacy scene before
@@ -47,7 +72,7 @@ showing desktop content. The app does not alter HDR, resolution or refresh rate.
 
 ## Laptop / secondary PC
 
-1. Run the same executable and select Laptop / PC phụ. No local video pipeline
+1. Run the same executable and select **Máy phụ**. No local video pipeline
    is needed: OBS receives the card directly over USB.
 2. Pick Discord (or another original playback application) as the return source.
    OBS and this app are rejected as return sources, avoiding returned game sound.
@@ -64,13 +89,13 @@ For example, gaming binds `<GAMING_LAN_IP>:48080` and peers to
 directly to the configured peer. It does not edit firewall rules or auto-discover
 peers. An OS firewall may need an explicit allow rule before the cross-PC test.
 
-Lưu cấu hình saves locally; it never auto-starts workers. Audio defaults to stereo
+**Lưu cài đặt** saves locally; it never auto-starts workers. Audio defaults to stereo
 48 kHz, game and return volume controls are independent. No mic forwarding,
 Discord login automation, microphone denoising or echo-cancellation is added.
 
 ## Chuột/phím hai máy
 
-Nút **Chuột/phím hai máy** mở Microsoft PowerToys Mouse Without Borders.
+Nút **Mở Mouse Without Borders** trong **Kết nối** mở Microsoft PowerToys.
 Chạy `./Setup-InputSharing.ps1 -Install -OpenSettings` trên mỗi máy để cài và
 ghép máy. Profile mới chỉ bật module này, chặn chuyển ở fullscreen và bật
 relative mouse cho nhiều màn. Xem [cách ghép và chuyển máy](INPUT_SHARING.md).
@@ -81,6 +106,8 @@ Provider chạy độc lập với Mirror/audio; chưa nghiệm thu độ trễ 
 ```powershell
 ./target/release/naqex-mirror.exe --inventory
 ./target/release/naqex-mirror.exe --ui-smoke
+./target/release/naqex-mirror.exe --show
+./target/release/naqex-mirror.exe --quit
 ./target/release/naqex-mirror.exe --config <LOCAL_CONFIG> --run process-capture --seconds 3
 ./target/release/naqex-mirror.exe --config <LOCAL_CONFIG> --run video --source <DISPLAY_LABEL> --target <CAPTURE_LABEL> --seconds 5
 ./target/release/naqex-mirror.exe --config <LOCAL_CONFIG> --run network --process-id <CURRENT_APP_PID> --seconds 10
@@ -89,7 +116,9 @@ Provider chạy độc lập với Mirror/audio; chưa nghiệm thu độ trễ 
 Diagnostics with a missing/ambiguous selection fail explicitly. Error messages
 are retained when a coupled worker stops. Stop buttons and closing the window
 request cancellation; the window waits for workers before releasing resources.
-Tray opens settings; it does not silently keep workers after Quit/close.
+Tray opens settings. X follows the saved close preference; explicit Quit stops
+workers and exits. Release builds use the Windows subsystem, so normal launch
+does not create a console; CLI diagnostics can attach the invoking console.
 
 ## Implemented boundaries and remaining acceptance
 

@@ -4,8 +4,9 @@ Updated: 2026-12-01. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN and the existing shared
 capture-card/Dell passthrough. Four GPU outputs are occupied. No Computer Use.
 
-Latest owner override: remove LAN encryption/authentication/pairing. Version0.2.0
-now uses direct UDP PCM protocolv2, no key or handshake. Both machines must update.
+The current native version is0.3.0 with redesigned UI and optional Windows startup,
+hidden startup and close-to-tray preferences. It retains the owner-requested direct
+UDP PCM protocolv2 from0.2.0, without an audio key or handshake.
 Current checks and codec comparison are in the direct-LAN section of the evidence.
 
 Owner also requested mouse/keyboard sharing and minimal testing throughout the
@@ -27,11 +28,11 @@ Accepted routing and constraints: [design record](REWRITE_PROPOSAL.md).
 |---|---|
 | Upstream audit | `docs/UPSTREAM_AUDIT.md` integrated; findings remain static evidence |
 | Baseline | Unmodified upstream Release build succeeded, hashed; game-workload comparison NOT RUN |
-| Rust build/checks | Release build, clippy with warnings denied, 26 current tests passed |
+| Rust build/checks | v0.3 Release build plus focused config/startup tests and desktop smoke; earlier audio/video suite results are historical |
 | Video | DXGI/WGC implementation; bounded live display capture/present smoke passed; no receiver colour/performance acceptance |
 | Audio Windows | USB is now console/media default; three-second HDMI bridge startup/shutdown passed; receiver HDMI listening pending |
 | Audio LAN | Same native binary deployed on laptop; selected-process speech sent over LAN and owner confirmed hearing it through gaming USB speakers |
-| Native UI | Both machines run settings in desktop session with desktop shortcuts; laptop interactive inventory/UI smoke passed; detailed DPI acceptance pending |
+| Native UI | v0.3 four-page UI; explicit source modes, sliders, optional HKCU startup, hidden startup and configurable X/tray; focused lifecycle smoke; visual acceptance pending |
 | Mouse/keyboard | Existing PowerToys paired, bidirectional TCP15101 established; hands-on control/smoothness pending owner feedback |
 | Independent review | Initial native revision reviewed; later direct-LAN change has local tests/self-review, not a new independent sign-off |
 | Packaging | Portable prototype under ignored `spikes/naqex-mirror/target/release/NaqexMirror-kit`; no installer/release |

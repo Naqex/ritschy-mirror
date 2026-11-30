@@ -301,3 +301,76 @@ At handoff, both settings apps are open with no mirror/audio job running. Input
 providers remain connected. No new service, recurring deployment task or auto-start
 setting was added. HDMI receiver acceptance, actual Discord routing and video
 source selection remain separate next actions, not reasons to rerun broad checks.
+
+## Desktop UI redesign — 0.3.0
+
+Owner requested a complete, simpler Vietnamese UI with separate source selectors,
+optional Windows startup, hidden startup and configurable close behavior. This
+revision changes desktop presentation/lifecycle; D3D/WGC, PCM and network protocol
+implementations remain unchanged.
+
+Four pages now separate Hình ảnh, Âm thanh, Kết nối and Cài đặt. Display capture,
+window capture and fullscreen-window capture are separate source modes with
+separate output selection. Fullscreen mode filters visible windows whose bounds
+cover a monitor, then passes their HWND to the existing WGC backend; it does not
+hook games, automatically follow foreground windows or add exclusive-fullscreen
+support. Output remains the existing borderless fullscreen render target. Layout
+and FPS controls now expose existing runtime settings; audio gains use sliders.
+Secondary role hides video controls and shows only the sending audio source.
+Verbose descriptions/counters were removed from normal UI; retained worker errors
+remain available through Xem lỗi. Attribution remains in Cài đặt and original MIT
+license/metadata are preserved.
+
+The native window uses Segoe UI, system-themed v6 common controls, plain white
+surface, resizable layout, per-monitor DPI handling and a vertically scrolling
+content pane. Keyboard navigation reveals the focused control when scrolled.
+The v6 activation manifest is embedded as bytes and cached under the current-user
+NaqexMirror directory. Static comctl32 initialization initially failed; loading its
+v6 entrypoint after activating the context resolved it, confirmed by live smoke.
+Release GUI now uses the Windows subsystem (no extra console window); diagnostic
+CLI requests attach the invoking console and redirected output still works.
+
+`startup.rs` owns only HKCU Run/NaqexMirror. Lưu cài đặt updates that value with
+the current executable and explicit config, then saves JSON; on JSON write error
+it restores the previous Run command. Command quoting preserves spaces/Vietnamese,
+and command lengths above the Windows Run260-character limit are rejected.
+Existing configs load through serde defaults; saved0.3 preferences must not be
+reopened with the0.2 executable that rejects unknown fields. Existing HWND/PID/
+display reselection behavior is preserved; Windows login never starts workers.
+Sources: [Windows Run keys](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys),
+[v6 visual styles](https://learn.microsoft.com/en-us/windows/win32/controls/cookbook-overview).
+
+Default X now hides to tray while retaining active jobs; Cài đặt can instead make
+X quit. Tray has Open, Stop all and Quit; explicit Quit requests cancellation and
+waits for workers. If tray creation fails, hidden startup is suppressed and X exits
+instead of hiding an unreachable app. Taskbar recreation re-registers the icon.
+A named event lets a second manual launch reopen the existing process; a repeated
+`--startup` invocation does not reveal an already hidden app. `--show` overrides
+hidden startup; the portable launcher and updated desktop shortcuts use it.
+
+Focused verification:
+
+- Release build passed; final incremental build11.29s, executable813056bytes,
+  SHA256 `FDD4138FE321ABA29A166788459B464B88ACF03F2816C6B9CD1E70E9A8AFCC62`.
+- Five config tests passed, including old-key migration, ephemeral selector reset
+  and new desktop preferences round-trip. One startup command quoting/length test
+  passed. One explicitly opted-in registry test enabled/removed the app's Run
+  value and restored its exact previous state using a Drop guard; passed.
+- Live UI smoke passed with tray=true on both PCs: page/source-mode transitions,
+  secondary-role visibility, synthetic DPI96/144/192 layout/font refresh,
+  X-to-tray, reopen via named event and explicit quit. These are lifecycle/layout
+  checks, not screenshot or human visual/keyboard/DPI acceptance.
+- Separate native-process check passed: hidden startup had no visible main window;
+  second `--show` invocation reopened the same app; `--quit` stopped it. Startup
+  registry write/remove was verified, but an actual Windows logout/reboot was NOT
+  RUN. No unchanged audio/video suite, full clippy run or benchmark was repeated.
+
+Same final executable deployed on laptop under `%LOCALAPPDATA%/Programs/NaqexMirror`
+with default per-user config; its older trial config was preserved/copied rather
+than discarded. The shorter location also keeps the startup command within the
+Run limit. Main continues using its existing deployment config. Both desktop
+shortcuts now open0.3 settings. Laptop deployment used a temporary Interactive
+task (removed after completion). PowerShell5.1's process exit-code handling in the
+deployment wrapper was corrected to Start-Process -Wait; UI itself had already
+reported successful smoke. New startup/hidden options remain off on both machines;
+no video/audio worker is started by this update. No Computer Use was used.

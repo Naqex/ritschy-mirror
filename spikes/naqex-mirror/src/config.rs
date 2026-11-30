@@ -10,11 +10,24 @@ pub enum Role {
     Secondary,
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureMode {
+    #[default]
+    Display,
+    Window,
+    Fullscreen,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub version: u32,
     pub role: Role,
+    pub capture_mode: CaptureMode,
+    pub start_with_windows: bool,
+    pub start_hidden: bool,
+    pub close_to_tray: bool,
     pub source_display: String,
     pub target_display: String,
     pub fps: u32,
@@ -36,6 +49,10 @@ impl Default for Config {
         Self {
             version: 1,
             role: Role::Gaming,
+            capture_mode: CaptureMode::Display,
+            start_with_windows: false,
+            start_hidden: false,
+            close_to_tray: true,
             source_display: String::new(),
             target_display: String::new(),
             fps: 60,
@@ -70,7 +87,7 @@ impl Config {
             return Err("Thông số độ sáng HDR không hợp lệ.".into());
         }
         if !matches!(self.layout.as_str(), "fit" | "stretch" | "top_strip") {
-            return Err("Bố cục phải là fit, stretch hoặc top_strip.".into());
+            return Err("Cách hiển thị không được hỗ trợ.".into());
         }
         for gain in [self.game_gain, self.return_gain] {
             if !gain.is_finite() || !(0.0..=1.0).contains(&gain) {
@@ -78,7 +95,7 @@ impl Config {
             }
         }
         if !(10..=200).contains(&self.jitter_ms) {
-            return Err("Buffer mạng phải từ 10 đến 200 ms.".into());
+            return Err("Bộ đệm mạng phải từ 10 đến 200 ms.".into());
         }
         Ok(())
     }
@@ -225,6 +242,26 @@ mod tests {
         assert!(config.validate().is_ok());
         assert!(config.network().is_ok());
         assert!(config.source_display.is_empty() && config.target_display.is_empty());
+        assert!(config.close_to_tray && !config.start_hidden && !config.start_with_windows);
+    }
+    #[test]
+    fn desktop_preferences_survive_reload_without_reusing_window_ids() {
+        let path =
+            std::env::temp_dir().join(format!("naqex-preferences-{}.json", std::process::id()));
+        let config = Config {
+            capture_mode: CaptureMode::Fullscreen,
+            start_with_windows: true,
+            start_hidden: true,
+            close_to_tray: false,
+            source_display: "window:123".into(),
+            ..Default::default()
+        };
+        config.save(&path).unwrap();
+        let loaded = Config::load(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(loaded.capture_mode == CaptureMode::Fullscreen);
+        assert!(loaded.start_with_windows && loaded.start_hidden && !loaded.close_to_tray);
+        assert!(loaded.source_display.is_empty());
     }
     #[test]
     fn old_config_key_is_discarded_on_reload() {
