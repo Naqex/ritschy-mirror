@@ -146,6 +146,69 @@ Sources: [matching original leaflet PDF](https://m.media-amazon.com/images/I/B1U
 [manual index/transcription](https://manuals.plus/m/e65bc29b5ca56d648671b3ae43057ea31980dcf542b19133ae8cebc424117ebf).
 Original photos remain outside Git; no personal/background image content is added.
 
+## HDMI audio diagnostic preflight (2026-11-30)
+
+Owner reports that display 4 is routed through the capture card's HDMI loop-out
+to a Dell monitor, and that the receiving laptop has video but no audio. This
+establishes video reception by owner observation, not audio-path acceptance.
+
+Read-only PnP and direct MMDevice enumeration initially found the NVIDIA audio
+driver OK, `HD TO USB` entries NotPresent, and `Monitor` / `DELL E1916HV` audio
+outputs Disabled. On a later preflight, `DELL E1916HV (NVIDIA High Definition
+Audio)` appeared present/OK and in SAPI's available playback outputs; the cause
+of this intervening state change was not observed.
+
+Windows SAPI `SpVoice.AudioOutput` successfully selected that exact Dell output
+for a test instance, without speech playback or changing the global default.
+Its initial/default output remained `Speakers (USB2.0 Device)`. No audio routing,
+volume, mute, driver, or display setting was changed by that preflight.
+
+Sender test uses the reproducible diagnostic script
+`benchmarks/audio/hdmi-audio-check.ps1`; it uses existing Windows SAPI for speech
+and Core Audio for mute/volume/meter inspection, without installing dependencies
+or changing the default output. No Computer Use is required.
+
+Commands run from the repository root:
+
+```powershell
+./benchmarks/audio/hdmi-audio-check.ps1 -TargetName 'DELL E1916HV (NVIDIA High Definition Audio)'
+./benchmarks/audio/hdmi-audio-check.ps1 -TargetName 'DELL E1916HV (NVIDIA High Definition Audio)' -Play
+```
+
+Observed target volume 100%, mute false. Two metered speech trials measured peak
+0.173166275 (about -15.23 dBFS), 316/307 meter samples, and 17668/17685 ms playback.
+These are diagnostic speech durations, **not latency/performance benchmarks**.
+Default playback remained the USB speakers before/after. An absent-target check
+was rejected before playback with no fallback to the default device. Inspect-only
+mode also compiled/ran without requesting playback. Sender peaks establish
+Windows render-path activity, not physical HDMI delivery.
+
+Owner initially reported no meter activity in OBS, then reported meter activity
+when manually playing a video through Dell audio. They clarified that the output
+was Dell (an intervening mention of Monitor was corrected). This establishes
+receiver meter activity by owner observation; hearing/recording the received
+content and continuous A/V synchronization are still unverified. Do not conclude
+that the initial silence proved a bad adapter or incorrect endpoint.
+
+Owner confirms the card loop-out feeds a Dell through HDMI-to-VGA. An analog
+audio jack on that converter is not required by the proposed HDMI-to-USB capture
+path; EDID effects remain a hypothesis. No converter was swapped in this task.
+
+OBS receiver guidance: capture-source Audio Output Mode = Capture audio only;
+select its USB audio interface where required, or use a dedicated Audio Input
+Capture source. For listening, select the laptop speakers/headphones as OBS's
+monitoring device and enable monitoring for only the intended card audio source.
+Verify a short recording separately before calling end-to-end audio accepted.
+
+At the owner's request, attempted the existing laptop SSH LAN/Tailscale aliases
+and Tailscale IPv6. All SSH attempts timed out at port 22 before authentication;
+Tailscale ping did succeed. Thus no laptop OBS configuration was read or changed
+remotely, and no SSH/firewall/network configuration was changed. No addresses,
+account names, or credentials are recorded here. **Full audio acceptance pending.**
+
+References: [OBS capture-source audio options](https://obsproject.com/kb/video-capture-sources),
+[Microsoft SAPI output selection](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ms723596(v=vs.85)).
+
 ## Primary references checked
 
 - [Microsoft Windows Rust bindings](https://github.com/microsoft/windows-rs)
