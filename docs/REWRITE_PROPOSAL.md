@@ -95,12 +95,56 @@ outside the initial rewrite. Keep upstream history, MIT license, and attribution
   blocked by `E_ACCESSDENIED`. No benchmark from that branch was rerun this turn.
 - **NOT RUN this turn:** Release builds, live capture, HDR color validation,
   USB-to-HDMI audio transfer, sustained drift tests, or game-performance comparison.
-- Need capture-card model, actual supported input/capture modes, target resolution/
-  FPS, HDR source display, and connected HDMI audio topology before hardware acceptance.
+- Capture-card manual evidence is recorded below. Exact model/chipset, actual
+  negotiated capture formats/FPS, HDR source display, and HDMI audio topology
+  still require hardware verification before acceptance.
 - Before replacement: compare baseline and candidate Release builds on identical
   workloads; include game frame-time percentiles, capture pacing, CPU/GPU load,
   color patterns, long-running A/V drift, and hotplug/recovery. Report sample count
   and variance. Do not infer end-to-end latency from software timestamps alone.
+
+## Capture-card manual follow-up (2026-11-30)
+
+Read the owner's two supplied photos, including a rotated inspection and enlarged
+technical table. Found a matching original leaflet PDF: same `HDTV Game Capture
+Card` / `Fighting for The Dream` cover, diagrams, and technical parameter table.
+
+Manual identity is a generic product-family match, **not an exact brand, model,
+chipset, or firmware identification**. Aggregator branding is not reliable enough
+to identify the owner's unit; do not infer MS2130/MS2131 or a specific seller.
+
+Printed claims, not measured capabilities:
+
+| Path | Maximum listed mode |
+|---|---|
+| HDMI input | 3840x2160p60 (also p30 and lower modes) |
+| HDMI output / loop-out | 3840x2160p60 (also p30 and lower modes) |
+| USB 3.0 capture output | 1920x1080p60 |
+
+The diagrams show HDMI input/output, USB to the receiving PC, a microphone input,
+and headphone monitoring output. These analog jacks do not duplicate playback
+from the main PC's USB speakers; the proposed WASAPI-to-HDMI bridge is still needed.
+The leaflet recommends a direct USB 3.0 connection without a hub/extension and
+acknowledges that the captured preview can lag the source. It gives no measured
+latency, detailed pixel-format/FPS matrix, or confirmed HDR/VRR behavior.
+
+Design consequence: choose **1080p60 SDR as the first validation profile**, not
+4K capture. Keep the main display connected directly to the GPU and feed a
+separate SDR GPU output to the card; the card's HDMI loop-out is optional. Do
+not rely on its loop-out preserving the main display's HDR/high refresh rate.
+Prefer performing the required resize in the GPU shader before sending 1080p
+to the card, then compare color and frame pacing on the actual receiving PC.
+
+Still **NOT RUN**: reading the receiver's USB video/audio descriptors, negotiating
+1080p60, checking unique captured frames, verifying USB link speed/pixel formats,
+and end-to-end color/audio/latency tests. Printed `4K` support does not prove 4K
+USB capture or any particular real-world latency. Rust does not remove hardware
+capture buffering. These findings refine the proposed profile, not implementation
+status or Phase 0-2 gate acceptance.
+
+Sources: [matching original leaflet PDF](https://m.media-amazon.com/images/I/B1UNsTAbqsL.pdf),
+[manual index/transcription](https://manuals.plus/m/e65bc29b5ca56d648671b3ae43057ea31980dcf542b19133ae8cebc424117ebf).
+Original photos remain outside Git; no personal/background image content is added.
 
 ## Primary references checked
 
