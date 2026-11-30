@@ -4,6 +4,10 @@ Updated: 2026-11-30. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN and the existing shared
 capture-card/Dell passthrough. Four GPU outputs are occupied. No Computer Use.
 
+Latest owner override: remove LAN encryption/authentication/pairing. Version0.2.0
+now uses direct UDP PCM protocolv2, no key or handshake. Both machines must update.
+Current checks and codec comparison are in the direct-LAN section of the evidence.
+
 ## Current checkpoint
 
 **Runnable native prototype implemented; hardware acceptance remains incomplete.**
@@ -16,12 +20,12 @@ Accepted routing and constraints: [design record](REWRITE_PROPOSAL.md).
 |---|---|
 | Upstream audit | `docs/UPSTREAM_AUDIT.md` integrated; findings remain static evidence |
 | Baseline | Unmodified upstream Release build succeeded, hashed; game-workload comparison NOT RUN |
-| Rust build/checks | Release build, clippy with warnings denied, 28 tests passed |
+| Rust build/checks | Release build, clippy with warnings denied, 26 current tests passed |
 | Video | DXGI/WGC implementation; bounded live display capture/present smoke passed; no receiver colour/performance acceptance |
 | Audio Windows | Native process capture smoke passed; default-HDMI duplicate guard exercised; full bridge listening pending |
-| Audio LAN | AES-GCM UDP and independent localhost/timing/replay tests passed; actual laptop deployment pending |
+| Audio LAN | Direct PCM UDP, no pairing; packet/order/stall/restart/localhost tests passed; laptop deployment pending |
 | Native UI | Settings/tray lifecycle smoke passed; visual/keyboard/DPI acceptance pending |
-| Independent review | Audio/video/transport source and focused tests reviewed; findings fixed, not full Phase0-2 sign-off |
+| Independent review | Initial native revision reviewed; later direct-LAN change has local tests/self-review, not a new independent sign-off |
 | Packaging | Portable prototype under ignored `spikes/naqex-mirror/target/release/NaqexMirror-kit`; no installer/release |
 
 Phase0-2 gate verification remains open. Do not claim hotplug recovery, stable

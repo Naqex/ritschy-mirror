@@ -14,7 +14,7 @@ internal tests. Neither worker stages/commits or edits the other's files.
 Use windows crate 0.58.0, existing GNU Rust toolchain. Inspect the cached bindings
 for the exact version. No new native/runtime service, driver, firewall or global
 configuration changes. No Computer Use. No networking at startup without an
-explicit valid network configuration. All runtime local config/key/log files
+explicit valid network configuration. All runtime local config/log files
 stay ignored and must never appear in commits. No user paths/IDs in reports.
 
 ## Shared audio block
@@ -49,23 +49,21 @@ MMCSS registration/revert. Return actual actionable errors, not silent fallbacks
 
 ## transport.rs public contract
 
-`NetworkConfig { pub bind: SocketAddr, pub peer: SocketAddr, pub key: [u8;32],
-pub jitter_ms: u32 }`, Clone, do not derive Debug exposing key.
-`NetworkStats`: Default + thread-safe counters, snapshot if useful.
-`generate_key() -> Result<[u8;32], String>` Windows BCryptGenRandom.
+`NetworkConfig { pub bind: SocketAddr, pub peer: SocketAddr,
+pub jitter_ms: u32 }`, Clone.
+`NetworkStats`: Default + thread-safe counters.
 `send_audio(config: NetworkConfig, rx: Receiver<PcmBlock>, stop: Arc<AtomicBool>,
 stats: Arc<NetworkStats>) -> Result<(), String>` blocking worker.
 `receive_audio(config: NetworkConfig, tx: SyncSender<PcmBlock>, stop: Arc<AtomicBool>,
 stats: Arc<NetworkStats>) -> Result<(), String>` blocking worker.
 
-Use UDP with Windows CNG AES-256-GCM (windows crate security cryptography APIs),
-unique per-session nonces, authenticated versioned header/sequence/session and
-PCM16 48k stereo payload within normal MTU. Accept configured peer only, reject
-tampered/replayed/malformed/out-of-window packets, bounded reorder/jitter buffer,
-bounded socket wait and backpressure, no allocations for untrusted packet lengths.
-No plaintext voice or auth-only packet mode. Unit tests must exercise crypto
-roundtrip/tampering/replay/size and jitter/gaps, plus a localhost end-to-end test.
-No internet sockets, auto-discovery, credentials, logging of keys or device IDs.
+Owner explicitly changed the scope: use direct plain UDP PCM16 48k stereo,
+without encryption, authentication, pairing keys or handshake. Retain a versioned
+fixed-size header, sequence/stream IDs for order and sender restarts, bounded
+jitter/clock rebuffer, socket waits and backpressure. No dynamic allocation in
+the packet codec. Tests cover format, ordering/gaps/stalls/restarts, direct send
+without a receiver handshake, and localhost audio/shutdown. No OS firewall,
+SSH, global security settings or service changes are implied by this scope.
 
 ## Runtime acceptance
 

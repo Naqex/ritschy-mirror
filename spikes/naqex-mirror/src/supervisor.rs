@@ -146,11 +146,10 @@ impl Job {
 
     pub fn network(config: &Config) -> Result<Self, String> {
         config.validate()?;
-        let (bind, peer, key) = config.network()?;
+        let (bind, peer) = config.network()?;
         let settings = transport::NetworkConfig {
             bind,
             peer,
-            key,
             jitter_ms: config.jitter_ms,
         };
         settings.validate()?;

@@ -2,11 +2,10 @@ use crate::{
     audio,
     config::{self, Config, Role},
     supervisor::Job,
-    transport, video,
+    video,
 };
 use std::{cell::RefCell, mem::size_of, path::PathBuf};
 use windows::core::{w, PCWSTR};
-use windows::Win32::UI::Controls::EM_SETPASSWORDCHAR;
 use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
@@ -22,19 +21,16 @@ const LISTEN: usize = 105;
 const APP: usize = 106;
 const BIND: usize = 107;
 const PEER: usize = 108;
-const KEY: usize = 109;
 const GAME_GAIN: usize = 110;
 const RETURN_GAIN: usize = 111;
 const VIDEO: usize = 201;
 const BRIDGE: usize = 202;
 const NETWORK: usize = 203;
 const SAVE: usize = 204;
-const GENERATE: usize = 205;
 const REFRESH: usize = 206;
 const HIDE: usize = 207;
 const STATUS: usize = 301;
 const TRAY: u32 = WM_APP + 10;
-const SHOW_KEY: usize = 208;
 
 thread_local! {static STATE:RefCell<Option<State>>=const {RefCell::new(None)};}
 
@@ -53,7 +49,6 @@ struct State {
     closing: bool,
     smoke: bool,
     tray: bool,
-    key_visible: bool,
 }
 
 fn wide(value: &str) -> Vec<u16> {
@@ -268,7 +263,6 @@ impl State {
             .unwrap_or(0);
         self.config.network_bind = text(self.hwnd, BIND).trim().into();
         self.config.network_peer = text(self.hwnd, PEER).trim().into();
-        self.config.network_key = text(self.hwnd, KEY).trim().into();
         self.config.game_gain = text(self.hwnd, GAME_GAIN)
             .parse::<f32>()
             .map_err(|_| "Âm lượng game không hợp lệ.".to_string())?
@@ -281,32 +275,6 @@ impl State {
     }
 
     fn command(&mut self, id: usize) -> Result<(), String> {
-        if id == SHOW_KEY {
-            self.key_visible = !self.key_visible;
-            unsafe {
-                SendMessageW(
-                    control(self.hwnd, KEY),
-                    EM_SETPASSWORDCHAR,
-                    WPARAM(if self.key_visible { 0 } else { '●' as usize }),
-                    LPARAM(0),
-                );
-                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                    control(self.hwnd, KEY),
-                    None,
-                    true,
-                );
-            }
-            set_text(
-                self.hwnd,
-                SHOW_KEY,
-                if self.key_visible {
-                    "Ẩn khóa"
-                } else {
-                    "Hiện khóa"
-                },
-            );
-            return Ok(());
-        }
         if id == HIDE {
             if self.tray {
                 unsafe {
@@ -323,15 +291,6 @@ impl State {
             }
             self.read()?;
             return self.refresh();
-        }
-        if id == GENERATE {
-            if self.network.is_some() {
-                return Err("Dừng LAN trước khi đổi khóa.".into());
-            }
-            self.config.network_key = config::key_to_hex(&transport::generate_key()?);
-            set_text(self.hwnd, KEY, &self.config.network_key);
-            self.note = "Đã tạo khóa; dùng cùng khóa ở hai máy.".into();
-            return Ok(());
         }
         let active = match id {
             VIDEO => &self.video,
@@ -552,23 +511,13 @@ fn combo(hwnd: HWND, id: usize, x: i32, y: i32, width: i32) -> Result<(), String
     )
     .map(|_| ())
 }
-fn edit(
-    hwnd: HWND,
-    id: usize,
-    value: &str,
-    x: i32,
-    y: i32,
-    width: i32,
-    secret: bool,
-) -> Result<(), String> {
+fn edit(hwnd: HWND, id: usize, value: &str, x: i32, y: i32, width: i32) -> Result<(), String> {
     add(
         hwnd,
         "EDIT",
         value,
         id,
-        WS_TABSTOP
-            | WS_BORDER
-            | WINDOW_STYLE(ES_AUTOHSCROLL as u32 | if secret { ES_PASSWORD as u32 } else { 0 }),
+        WS_TABSTOP | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
         [x, y, width, 26],
     )
     .map(|_| ())
@@ -613,7 +562,7 @@ pub fn run(path: PathBuf, smoke: bool) -> Result<(), String> {
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             930,
-            730,
+            685,
             None,
             None,
             HINSTANCE(instance.0),
@@ -646,7 +595,6 @@ pub fn run(path: PathBuf, smoke: bool) -> Result<(), String> {
             710,
             215,
             65,
-            false,
         )?;
         label(hwnd, "%", 786, 219, 40)?;
         button(hwnd, BRIDGE, "Gửi tiếng HDMI", 150, 253, 180)?;
@@ -659,35 +607,30 @@ pub fn run(path: PathBuf, smoke: bool) -> Result<(), String> {
             710,
             300,
             65,
-            false,
         )?;
         label(hwnd, "%", 786, 304, 40)?;
         label(hwnd, "App gửi từ laptop", 22, 344, 125)?;
         combo(hwnd, APP, 150, 339, 720)?;
         label(hwnd, "Máy này IP:cổng", 22, 386, 130)?;
-        edit(hwnd, BIND, &config.network_bind, 150, 381, 285, false)?;
+        edit(hwnd, BIND, &config.network_bind, 150, 381, 285)?;
         label(hwnd, "Máy kia IP:cổng", 465, 386, 130)?;
-        edit(hwnd, PEER, &config.network_peer, 600, 381, 270, false)?;
-        label(hwnd, "Khóa ghép nối", 22, 426, 125)?;
-        edit(hwnd, KEY, &config.network_key, 150, 421, 540, true)?;
-        button(hwnd, GENERATE, "Tạo khóa", 710, 418, 160)?;
-        button(hwnd, NETWORK, "Bật audio LAN", 150, 463, 180)?;
-        button(hwnd, SAVE, "Lưu cấu hình", 350, 463, 180)?;
-        button(hwnd, HIDE, "Thu xuống tray", 550, 463, 180)?;
-        button(hwnd, SHOW_KEY, "Hiện khóa", 750, 463, 120)?;
+        edit(hwnd, PEER, &config.network_peer, 600, 381, 270)?;
+        button(hwnd, NETWORK, "Bật audio LAN", 150, 418, 180)?;
+        button(hwnd, SAVE, "Lưu cấu hình", 350, 418, 180)?;
+        button(hwnd, HIDE, "Thu xuống tray", 550, 418, 180)?;
         add(
             hwnd,
             "STATIC",
             "Chưa chạy.",
             STATUS,
             WINDOW_STYLE(0),
-            [22, 513, 850, 108],
+            [22, 468, 850, 108],
         )?;
         label(
             hwnd,
             "Naqex Mirror · Dựa trên RitschyMirror © 2026 RitschyRigz · MIT",
             22,
-            643,
+            598,
             850,
         )?;
         Ok::<(), String>(())
@@ -725,7 +668,6 @@ pub fn run(path: PathBuf, smoke: bool) -> Result<(), String> {
         closing: false,
         smoke,
         tray: tray_added,
-        key_visible: false,
     };
     if let Err(error) = state.refresh() {
         state.note = error;

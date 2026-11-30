@@ -5,6 +5,11 @@ is isolated under `spikes/naqex-mirror/`; upstream C#/build/config/installer fil
 root roadmap/changelog/license and upstream history are preserved. This is a
 checkpoint for a runnable native prototype, not full-product acceptance.
 
+**Current transport:** owner requested removing encryption/authentication and
+pairing after the initial checkpoint. Version0.2.0 uses direct PCM UDP protocolv2;
+see the direct-LAN delta below. Original build/review measurements are retained
+as historical evidence, not claims about the revised transport.
+
 ## Implemented
 
 - A single Rust executable with PC gaming and secondary-PC roles; no autostart
@@ -15,10 +20,9 @@ checkpoint for a runnable native prototype, not full-product acceptance.
 - WASAPI shared-mode event-driven process capture with exclude-self mix-minus,
   selected application capture for return audio, native endpoint render, bounded
   PCM buffers, gain, silence handling, drift feedback and cancellation.
-- Encrypted authenticated UDP PCM16 stereo48k/5ms packets, explicit peer/local
-  binding, Windows CNG AES-256-GCM, receiver challenge, derived session keys,
-  sequence replay guard, bounded reorder/jitter and bounded rebuffer on sustained
-  clock mismatch. No Internet listener/autodiscovery/default weak key.
+- Direct PCM16 stereo48k/5ms UDP packets, configured peer binding, fixed-size
+  packet codec, sequence ordering, bounded reorder/jitter and rebuffer on clock
+  mismatch. No encryption/authentication, pairing key, handshake or discovery.
 - Independent game/return gain, explicit device choices, retained worker error,
   fail-closed default-HDMI duplicate guard, reject OBS as return source, atomic
   local config replacement, process/display reselection after restart to avoid
@@ -34,7 +38,7 @@ it receives from LAN and renders to USB is not captured again for HDMI. Laptop
 return capture selects an original app; OBS is rejected to avoid returning the
 monitored capture-card game. Microphones remain independent of these paths.
 
-## Release verification observed
+## Initial checkpoint Release verification (3b56162)
 
 Commands are from `spikes/naqex-mirror/` unless noted.
 
@@ -84,7 +88,7 @@ changes. Baseline DLL SHA256
 `3AF55C3BCA2F52FAFDFF2CE437E559E3A4F72BF0298F6289CDBFE25918B96AA2`.
 No baseline/candidate game-workload comparison has been performed.
 
-## Independent review
+## Initial checkpoint independent review
 
 Audio, video and transport each received an independent read-only source/focused
 test review. The reviewers found and verified fixes for:
@@ -119,14 +123,14 @@ peer is reported online. A subsequent owner-supplied laptop screenshot shows
 `Get-Service sshd` reports no such service. OpenSSH.Server capability status is
 not yet known; do not assume credentials are the cause or silently install it.
 No laptop files, OBS settings, SSH/firewall rules or
-system services were modified. A key/network config can be prepared in the app,
+system services were modified. A network config can be prepared in the app,
 but no real two-PC stream has been enabled in this checkpoint.
 
 Still NOT RUN / incomplete:
 
 - Full HDMI sender/OBS receiver listening/recording confirmation, including the
   corrected USB3 digital input (earlier photo selected laptop microphone).
-- Native two-PC encrypted audio deployment, LAN/Wi-Fi latency, dropout and
+- Native two-PC audio deployment, LAN/Wi-Fi latency, dropout and
   multi-hour clock/heat/power/reconnect tests.
 - HDR reference-pattern correctness and captured SDR gamma/range checks; the
   HDR-flagged static-source smoke is not colour acceptance.
@@ -145,8 +149,64 @@ Do not replace the old app or declare Phase0-2/whole-product gates passed yet.
 
 Run `spikes/naqex-mirror/package.ps1 -Build` for the portable kit, copy the kit to
 the laptop once existing SSH works, verify the executable hash there, and run the
-same executable in the secondary role. Do not transfer local settings/keys into
+same executable in the secondary role. Do not transfer local settings into
 Git. Confirm USB speakers are the gaming default before bridging. Select the
 current source/card outputs in the app and start bounded checks before a stream.
 Keep OBS card audio and Discord separate; preserve microphones and Krisp settings.
 Continue the remaining hardware gates above before promoting a runtime replacement.
+
+## Direct-LAN delta — owner performance/simplicity override
+
+Owner explicitly requested removing app-level security/encryption/pairing; this
+does not authorize changing Windows/SSH/firewall settings. Both endpoints now
+send/receive plain PCM16 UDP protocolv2. No cryptographic dependency, handshake,
+key field, generate/reveal controls, session-key derivation or cryptographic
+replay window remains in the product. Legacy local configs discard network_key
+on load and do not write it back. Use the same0.2.0 build on both machines.
+
+Retained for audio correctness: stream IDs distinguish sender restarts; sequence
+numbers prevent duplicate/old packets from being played twice; a64-slot buffer
+reorders and conceals gaps, rebuffer handles clock mismatch, sender sequence
+accounts for missed5ms slots, bounded socket/channel waits permit stopping.
+These operations are not authentication. Audio is not encrypted on the wire.
+
+Receiver now blocks up to5ms for packets instead of polling with1ms sleeps.
+Sender begins without waiting for any receiver acknowledgement. The UI needs
+only IP:port settings and the selected application/output. Rendering, mix-minus,
+microphone handling and game audio paths are unchanged.
+
+Checks on the revised code: Release26/26 passed,0 failed/ignored (0.14s), clippy
+all-targets with warnings denied passed. Tests cover PCM header/length/conversion,
+gap/reordering/duplicates, missed send slots, simulated +/-5000ppm clocks, stale
+receiver data, new stream IDs, direct send without handshake, sender restart
+with delayed old packets, localhost audio and bounded shutdown. Tests for removed
+crypto behavior were retired because the owner changed the contract; the prior
+28-test total is historical. No new independent review is claimed for this delta.
+
+Reproducible Release codec microbenchmark:
+
+```powershell
+./benchmarks/audio/compare-packet-codec.ps1 -Packets 100000
+```
+
+The script reads committed encrypted baseline3b56162 and current direct transport,
+builds an ignored standalone harness, warms1000 pairs, and alternates old/new
+order over3 trials of100000 fixed240-frame stereo blocks each. No network, disk
+or audio device is involved in timed loops; key setup is outside timing.
+
+| Encode+decode pair | Trial1 us | Trial2 us | Trial3 us | Mean us | Sample SD us |
+|---|---|---|---|---|---|
+| Prior encrypted codec |3.296967|3.197037|3.172184|3.222063|0.066049|
+| Direct PCM codec |2.159107|2.144270|2.151170|2.151516|0.007425|
+
+Direct codec time was33.23% lower in this fixture. At200 packets/s the measured
+difference is about0.214ms CPU/s for a combined encode+decode path, or0.0214% of
+one core: **this is not a measured game-FPS or end-to-end latency improvement**.
+Audio datagrams decreased1064->992 bytes (-6.77%), excluding IP/UDP headers.
+Removing pairing/controls reduces setup work independently of the small absolute
+CPU saving. Packet codec is allocation-free; real LAN latency remains unmeasured.
+
+The0.2.0 native settings/tray smoke exited0. The packaged executable is728064
+bytes, SHA256 `E6A86DBBF21F23D04667F89896F36F1C03DED8E459333A10C46C987A461B4F0A`.
+Source packet code and UI were self-reviewed; no live laptop session or system
+settings changed. Previous encrypted executable hashes above remain historical.

@@ -29,7 +29,6 @@ pub struct Config {
     pub network_bind: String,
     pub network_peer: String,
     pub jitter_ms: u32,
-    pub network_key: String,
 }
 
 impl Default for Config {
@@ -51,28 +50,8 @@ impl Default for Config {
             network_bind: "127.0.0.1:48080".into(),
             network_peer: "127.0.0.1:48081".into(),
             jitter_ms: 30,
-            network_key: String::new(),
         }
     }
-}
-
-pub fn key_from_hex(input: &str) -> Result<[u8; 32], String> {
-    if input.len() != 64 || !input.is_ascii() {
-        return Err("Khóa ghép nối phải có đúng 64 ký tự hex.".into());
-    }
-    let mut key = [0; 32];
-    for (index, byte) in key.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&input[index * 2..index * 2 + 2], 16)
-            .map_err(|_| "Khóa ghép nối không hợp lệ.".to_string())?;
-    }
-    if key.iter().all(|&byte| byte == 0) {
-        return Err("Không dùng khóa toàn số 0.".into());
-    }
-    Ok(key)
-}
-
-pub fn key_to_hex(key: &[u8; 32]) -> String {
-    key.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 impl Config {
@@ -104,7 +83,7 @@ impl Config {
         Ok(())
     }
 
-    pub fn network(&self) -> Result<(SocketAddr, SocketAddr, [u8; 32]), String> {
+    pub fn network(&self) -> Result<(SocketAddr, SocketAddr), String> {
         let bind: SocketAddr = self
             .network_bind
             .parse()
@@ -125,7 +104,7 @@ impl Config {
         if bind.is_ipv4() != peer.is_ipv4() {
             return Err("Hai địa chỉ phải cùng IPv4 hoặc IPv6.".into());
         }
-        Ok((bind, peer, key_from_hex(self.network_key.trim())?))
+        Ok((bind, peer))
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
@@ -136,7 +115,12 @@ impl Config {
         if content.len() > 65536 {
             return Err("Cấu hình quá lớn.".into());
         }
-        let mut config: Self = serde_json::from_slice(&content)
+        let mut value: serde_json::Value = serde_json::from_slice(&content)
+            .map_err(|_| "Cấu hình JSON không hợp lệ; giữ file hiện tại để sửa.".to_string())?;
+        if let Some(object) = value.as_object_mut() {
+            object.remove("network_key");
+        }
+        let mut config: Self = serde_json::from_value(value)
             .map_err(|_| "Cấu hình JSON không hợp lệ; giữ file hiện tại để sửa.".to_string())?;
         config.validate()?;
         // HWNDs and process IDs can be reused by unrelated apps after restart.
@@ -239,17 +223,20 @@ mod tests {
     fn defaults_do_not_enable_network_or_pick_displays() {
         let config = Config::default();
         assert!(config.validate().is_ok());
-        assert!(config.network().is_err());
+        assert!(config.network().is_ok());
         assert!(config.source_display.is_empty() && config.target_display.is_empty());
     }
     #[test]
-    fn rejects_invalid_key_without_echoing_secret() {
-        for key in ["é".repeat(32), "0".repeat(64), "z".repeat(64)] {
-            let error = key_from_hex(&key).unwrap_err();
-            assert!(!error.contains(&key));
-        }
-        let key = [0xa5; 32];
-        assert_eq!(key_from_hex(&key_to_hex(&key)).unwrap(), key);
+    fn old_config_key_is_discarded_on_reload() {
+        let path =
+            std::env::temp_dir().join(format!("naqex-config-migrate-{}.json", std::process::id()));
+        std::fs::write(&path, br#"{"version":1,"network_key":"obsolete"}"#).unwrap();
+        let config = Config::load(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(config.network().is_ok());
+        assert!(!serde_json::to_string(&config)
+            .unwrap()
+            .contains("network_key"));
     }
     #[test]
     fn rejects_unbounded_gain_and_invalid_network() {
@@ -259,7 +246,6 @@ mod tests {
         };
         assert!(config.validate().is_err());
         config.return_gain = 1.0;
-        config.network_key = key_to_hex(&[1; 32]);
         config.network_peer = config.network_bind.clone();
         assert!(config.network().is_err());
         config.network_peer = "127.0.0.1:48081".into();

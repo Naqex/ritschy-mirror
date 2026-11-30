@@ -3,6 +3,9 @@
 Date: 2026-11-30. Status: **Owner approved execution; runnable native prototype
 implemented, hardware acceptance pending.** See [current status](STATUS.md) and
 [implementation evidence](NATIVE_IMPLEMENTATION.md) for the current result.
+Latest owner override removes LAN encryption, authentication and pairing. The
+current implementation uses direct PCM UDP between configured endpoints; ordering
+and bounded audio buffers remain. No SSH/OS protection is changed by that request.
 
 ## Scope and decision
 

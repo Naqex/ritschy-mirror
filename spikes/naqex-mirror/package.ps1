@@ -25,7 +25,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $destination 'Start-Mirror.ps1'), $launcher, [Text.UTF8Encoding]::new($false))
     $manifest = [ordered]@{
         Product = 'Naqex Mirror native prototype'
-        Version = '0.1.0'
+        Version = (Select-String -LiteralPath (Join-Path $PSScriptRoot 'Cargo.toml') -Pattern '^version = "([^"]+)"$' | Select-Object -First 1).Matches[0].Groups[1].Value
         Attribution = 'Derived from RitschyMirror, Copyright (c) 2026 RitschyRigz, MIT'
         ExecutableSha256 = (Get-FileHash -LiteralPath (Join-Path $destination 'naqex-mirror.exe') -Algorithm SHA256).Hash
         Bytes = (Get-Item -LiteralPath $executable).Length

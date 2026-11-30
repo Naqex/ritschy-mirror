@@ -5,6 +5,9 @@ the preserved RitschyMirror application, **not a production replacement yet**.
 Derived capture/colour approach: RitschyMirror, Copyright (c) 2026 RitschyRigz,
 MIT. The repository's original license and attribution remain applicable.
 
+Version 0.2.0 uses direct UDP protocol v2. Update both machines together; the
+earlier encrypted protocol is intentionally no longer supported.
+
 ## Build and run
 
 For the portable kit, run `Start-Mirror.ps1` or `naqex-mirror.exe` on each machine.
@@ -20,7 +23,7 @@ cargo +stable-x86_64-pc-windows-gnu build --release --locked --offline
 The settings window opens without automatically capturing, changing display
 modes, starting networking, or changing the system's default playback device.
 Settings are per-user in `%LOCALAPPDATA%/NaqexMirror/config.local.json`.
-That file includes endpoint identities and a pairing secret; keep it local.
+That file stores local endpoint selections; no pairing key is needed.
 Source displays/windows and secondary audio processes must be selected anew
 after reopening the app, because this prototype does not persist stable device/
 process identities safely across topology changes or Windows ID reuse.
@@ -35,8 +38,8 @@ process identities safely across topology changes or Windows ID reuse.
    still create duplicate audio; leave game/app playback on the local speakers.
 3. Bật mirror starts the picture. Gửi tiếng HDMI starts the process-loopback
    audio bridge, which excludes the app's own output (including LAN playback).
-4. To hear the secondary machine, configure the local/peer IP:port addresses and
-   a shared 32-byte key, select listening speakers and choose Bật audio LAN.
+4. To hear the secondary machine, configure the local/peer IP:port addresses,
+   select listening speakers and choose Bật audio LAN.
 
 The card and Dell see the same picture. Stopping mirroring returns the Dell to
 the extended desktop, which the card also sees. Use the OBS privacy scene before
@@ -48,8 +51,8 @@ showing desktop content. The app does not alter HDR, resolution or refresh rate.
    is needed: OBS receives the card directly over USB.
 2. Pick Discord (or another original playback application) as the return source.
    OBS and this app are rejected as return sources, avoiding returned game sound.
-3. Configure the reverse local/peer IP:port pair and the same pairing key. Start
-   the PC gaming receiver before the laptop sender. Use wired LAN first.
+3. Configure the reverse local/peer IP:port pair. Either side can start first;
+   no handshake or key exchange is required. Use wired LAN first.
 4. In OBS, choose **Digital Audio Interface (USB3 Digital Audio)** for the card,
    not the laptop microphone. Capture audio only is independent of monitoring.
    Select laptop headphones/speakers as the monitoring device if you need to
@@ -57,14 +60,11 @@ showing desktop content. The app does not alter HDR, resolution or refresh rate.
    monitoring when its delayed game sound would be heard alongside direct game.
 
 For example, gaming binds `<GAMING_LAN_IP>:48080` and peers to
-`<LAPTOP_LAN_IP>:48081`; laptop uses the inverse. Both addresses must be explicit
-private/local IPs. The prototype does not edit firewall rules, open Internet
-listeners or auto-discover peers. An OS firewall may need an explicit owner-
-approved allow rule for these two machines before the cross-PC test.
+`<LAPTOP_LAN_IP>:48081`; laptop uses the inverse. The app sends plain PCM UDP
+directly to the configured peer. It does not edit firewall rules or auto-discover
+peers. An OS firewall may need an explicit allow rule before the cross-PC test.
 
-Tạo khóa generates a random key. Hiện khóa permits selecting/copying it into the
-other machine's settings; do not publish it or put it in a tracked config. Lưu
-cấu hình saves locally; it never auto-starts workers. Audio defaults to stereo
+Lưu cấu hình saves locally; it never auto-starts workers. Audio defaults to stereo
 48 kHz, game and return volume controls are independent. No mic forwarding,
 Discord login automation, microphone denoising or echo-cancellation is added.
 
@@ -93,9 +93,9 @@ Tray opens settings; it does not silently keep workers after Quit/close.
   linear interpolation/drift adjustment. Nominal capture downsampling above
   48 kHz and output downsampling below 48 kHz fail explicitly; configure endpoints
   at 48 kHz for the supported path. This is not a high-end bandlimited resampler.
-- Authenticated/encrypted AES-256-GCM UDP, receiver challenge, replay rejection,
-  fixed-size PCM16 stereo packets, bounded jitter and rebuffer on sustained clock
-  mismatch. Rebuffer may produce gaps. No claim of seamless long-run sync yet.
+- Direct UDP with fixed-size PCM16 stereo packets: no encryption, authentication,
+  handshake or key. Sequence/order, bounded jitter and clock rebuffer remain for
+  playback correctness. Rebuffer may produce gaps; long-run sync is unverified.
 - Device loss stops the affected job with an error and requires manual restart;
   automatic hotplug/device-loss recovery is not implemented yet.
 - Native settings/tray and startup smoke were checked; visual/keyboard/DPI
