@@ -5,10 +5,11 @@ the preserved RitschyMirror application, **not a production replacement yet**.
 Derived capture/colour approach: RitschyMirror, Copyright (c) 2026 RitschyRigz,
 MIT. The repository's original license and attribution remain applicable.
 
-Version 0.3.0 adds the redesigned desktop UI and startup/tray preferences.
+Version 0.4.0 adds automatic saving/restoration, image controls, multi-app/system
+return audio and an embedded OBS capture preview.
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
-but a saved 0.3.0 config should not be reopened using the old 0.2.0 executable.
+but a saved 0.4.0 config should not be reopened using an older executable.
 
 ## Build and run
 
@@ -23,13 +24,14 @@ cargo +stable-x86_64-pc-windows-gnu build --release --locked --offline
 ./target/release/naqex-mirror.exe
 ```
 
-The settings window opens without automatically capturing, changing display
-modes, starting networking, or changing the system's default playback device.
+New configurations start with all capture/audio jobs stopped. When enabled in
+settings, reopening restores jobs that were previously enabled. The app does not
+change display modes or the system's default playback device.
 Settings are per-user in `%LOCALAPPDATA%/NaqexMirror/config.local.json`.
 That file stores local endpoint selections; no pairing key is needed.
-Source displays/windows and secondary audio processes must be selected anew
-after reopening the app, because this prototype does not persist stable device/
-process identities safely across topology changes or Windows ID reuse.
+Display device paths, playback endpoint IDs, application paths and window
+identities are remembered. Raw HWND/PID/GDI identifiers are never trusted after
+reopening. Missing sources wait for a match; ambiguous windows require selection.
 
 ## Giao diện và chạy nền
 
@@ -39,16 +41,20 @@ process identities safely across topology changes or Windows ID reuse.
   sang fullscreen hoặc theo cửa sổ foreground. Nếu game độc quyền không hiện trong
   danh sách, dùng nguồn Màn hình. Đầu ra vẫn phủ màn capture như trước.
 - **Âm thanh:** **Truyền qua HDMI** và **Nhận âm thanh** trên máy chính;
-  máy phụ chọn ứng dụng rồi **Gửi âm thanh**. Thanh âm lượng áp dụng ngay.
+  máy phụ chọn một ứng dụng, nhiều ứng dụng hoặc toàn máy rồi **Gửi âm thanh**.
+  Chế độ toàn máy mặc định loại OBS để tránh gửi ngược tiếng capture.
 - **Kết nối:** địa chỉ hai máy, bộ đệm âm thanh và **Mở Mouse Without Borders**.
-- **Cài đặt:** khởi động cùng Windows, khởi động ẩn và hành vi nút X. Bấm
-  **Lưu cài đặt** để lưu. Đóng xuống khay giữ các luồng đang chạy; **Thoát ứng dụng**
+- **Cài đặt:** khởi động cùng Windows, khởi động ẩn, khôi phục luồng và hành vi nút X.
+  Thay đổi hợp lệ tự lưu sau khoảng 500 ms; nhập sai giữ cấu hình hợp lệ trước đó.
+  Đóng xuống khay giữ các luồng đang chạy; **Thoát ứng dụng**
   trong menu chuột phải biểu tượng khay sẽ dừng luồng và thoát hẳn.
 
 Mặc định X thu xuống khay; khởi động cùng Windows và khởi động ẩn đều tắt.
 Khởi động cùng Windows chỉ đăng ký `NaqexMirror` trong HKCU Run của người dùng
 hiện tại, kèm đường dẫn cấu hình; không cần quyền admin hay service. Tắt tùy chọn
-này rồi lưu để xóa đăng ký. Đăng nhập Windows không tự bắt đầu truyền hình/âm thanh.
+này để xóa đăng ký. Khi bật khôi phục, đăng nhập Windows có thể chạy lại luồng
+đã bật ở lần trước. Bấm nút **Dừng** để lưu trạng thái tắt; **Thoát ứng dụng** giữ
+trạng thái mong muốn cho lần mở sau.
 Nếu Windows không tạo được biểu tượng khay, app giữ cửa sổ hiện để không bị kẹt ẩn.
 Mở app lần nữa gọi lại cửa sổ đang chạy; khi Windows gọi startup lần hai, app không
 làm bật cửa sổ ẩn. Cửa sổ co giãn theo DPI và cuộn khi thiếu chiều cao.
@@ -74,8 +80,10 @@ showing desktop content. The app does not alter HDR, resolution or refresh rate.
 
 1. Run the same executable and select **Máy phụ**. No local video pipeline
    is needed: OBS receives the card directly over USB.
-2. Pick Discord (or another original playback application) as the return source.
-   OBS and this app are rejected as return sources, avoiding returned game sound.
+2. Pick Discord or multiple original playback applications as return sources,
+   or select system audio. OBS and Mirror are rejected as explicit app sources;
+   system mode excludes OBS by default. Keep this exclusion enabled when OBS
+   monitors the card. App paths remain selected when a process restarts.
 3. Configure the reverse local/peer IP:port pair. Either side can start first;
    no handshake or key exchange is required. Use wired LAN first.
 4. In OBS, choose **Digital Audio Interface (USB3 Digital Audio)** for the card,
@@ -89,9 +97,32 @@ For example, gaming binds `<GAMING_LAN_IP>:48080` and peers to
 directly to the configured peer. It does not edit firewall rules or auto-discover
 peers. An OS firewall may need an explicit allow rule before the cross-PC test.
 
-**Lưu cài đặt** saves locally; it never auto-starts workers. Audio defaults to stereo
+Settings save automatically. Audio defaults to stereo
 48 kHz, game and return volume controls are independent. No mic forwarding,
 Discord login automation, microphone denoising or echo-cancellation is added.
+
+## Hình ảnh và preview
+
+Trên máy chính, trang **Hình ảnh** có preset 30/60 fps, nhận diện SDR/HDR,
+tone mapping theo độ sáng/Reinhard RGB/Hable/ACES, paper white và đỉnh HDR,
+phơi sáng, bão hòa, tương phản, gamma, lọc point/linear/làm nét, crop theo tỉ lệ,
+VSync và đầu ra SDR 8/10 bit. Đổi độ sâu màu cần dừng/chạy lại luồng.
+Các chỉnh màu, FPS và con trỏ áp dụng trong lúc truyền. Bật **Hiện con trỏ chuột**
+chuyển nguồn màn hình từ DXGI sang WGC để Windows ghép con trỏ; tắt dùng DXGI.
+Nguồn cửa sổ luôn dùng WGC. Windows vẫn có thể hiện viền báo capture.
+
+Card hiện tại nhận SDR: HDR→SDR phải xử lý trên PC chính trước HDMI. Preset nhẹ
+giảm nhịp render; không giảm độ phân giải bề mặt FP16 và chưa có số đo FPS game.
+10 bit là định dạng xuất của app, không bảo đảm card USB giữ được 10 bit.
+Thuật toán theo độ sáng kế thừa cách tiếp cận upstream; không phải BT.2390 chuẩn.
+
+Trên máy phụ, chọn nguồn OBS rồi **Mở xem trước OBS**: hình nằm ngay trong app.
+**Phóng to khi xem trước** phóng to cửa sổ Mirror. OBS vẫn giữ card và làm nhiệm
+vụ stream/record; app không mở card lần hai hoặc chép preview qua CPU.
+Preset capture và bộ đệm được áp dụng khi mở preview; **Giữ nguyên** không đổi
+thiết lập đó. Cấu hình nguồn OBS cũ được sao lưu cục bộ trước lần đổi đầu tiên.
+Đóng preview chỉ đóng projector được nhúng, không tắt OBS. Hai ứng dụng cần dùng
+cùng chế độ DPI; app báo lỗi nếu khác để tránh Windows đặt lại DPI của OBS.
 
 ## Chuột/phím hai máy
 
@@ -123,9 +154,9 @@ does not create a console; CLI diagnostics can attach the invoking console.
 ## Implemented boundaries and remaining acceptance
 
 - D3D11 display + WGC window capture, same-GPU SDR target, fit/stretch/top_strip,
-  FP16 linear scRGB preservation, extended-Reinhard HDR mapping, cached shaders,
-  waitable flip-model presentation. HDR output, desktop cursor composition,
-  rotated desktop capture, arbitrary crop and cross-GPU transfer are not supported.
+  FP16 linear scRGB preservation, tone mapping/image controls, normalized crop,
+  WGC cursor option, cached shaders and waitable flip-model presentation.
+  HDR output, rotated desktop capture and cross-GPU transfer are not supported.
 - Process audio include/exclude-self, event-driven WASAPI, bounded rings,
   linear interpolation/drift adjustment. Nominal capture downsampling above
   48 kHz and output downsampling below 48 kHz fail explicitly; configure endpoints
@@ -135,10 +166,15 @@ does not create a console; CLI diagnostics can attach the invoking console.
   playback correctness. Rebuffer may produce gaps; long-run sync is unverified.
 - Device loss stops the affected job with an error and requires manual restart;
   automatic hotplug/device-loss recovery is not implemented yet.
+- Multi-app mode opens a capture per independent process tree and mixes one UDP
+  stream; it costs more than one app. System mode uses one capture. No comparative
+  CPU/latency benchmark has been run. OBS start/stop exclusion is polled each second;
+  a transition can briefly return monitored sound. Prefer selected apps for calls.
 - Native settings/tray and startup smoke were checked; visual/keyboard/DPI
   acceptance has not been completed (Computer Use is prohibited in this task).
-- Real HDR colour fixtures, foreground-game performance comparison, two-PC audio,
-  HDMI listening/recording and multi-hour soak remain required. Unit tests and
+- Real HDR colour fixtures, foreground-game performance comparison,
+  multi-app listening/echo acceptance and multi-hour soak remain open. Earlier
+  single-app LAN audio was heard through gaming USB speakers. Unit tests and
   internal presentation counters do not establish receiver acceptance.
 
 See [implementation evidence](../../docs/NATIVE_IMPLEMENTATION.md) and the owning

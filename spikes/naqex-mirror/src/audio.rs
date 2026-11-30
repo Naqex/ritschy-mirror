@@ -30,6 +30,7 @@ pub struct AudioDevice {
 pub enum CaptureMode {
     ExcludeSelf,
     IncludeProcess(u32),
+    ExcludeProcess(u32),
     /// Diagnostic / one-way mode only: this includes playback received over LAN.
     EndpointLoopback(String),
 }
@@ -471,6 +472,7 @@ pub fn capture(
     let client = match mode {
         CaptureMode::ExcludeSelf => process_client(std::process::id(), false, &stop)?,
         CaptureMode::IncludeProcess(pid) => process_client(pid, true, &stop)?,
+        CaptureMode::ExcludeProcess(pid) => process_client(pid, false, &stop)?,
         CaptureMode::EndpointLoopback(id) => endpoint_client(&id)?,
     };
     let requested = WAVEFORMATEX {

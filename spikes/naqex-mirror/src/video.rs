@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::{w, Interface, PCSTR};
 use windows::Graphics::Capture::{
@@ -33,13 +33,14 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Debug)]
 pub struct DisplayInfo {
     pub name: String,
+    pub stable_id: String,
     pub label: String,
     pub width: u32,
     pub height: u32,
     pub hdr: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct VideoConfig {
     pub source: String,
     pub target: String,
@@ -47,6 +48,7 @@ pub struct VideoConfig {
     pub paper_white: f32,
     pub source_peak: f32,
     pub layout: String,
+    pub image: crate::config::ImageSettings,
 }
 
 #[derive(Default)]
@@ -86,7 +88,7 @@ fn hdr(space: DXGI_COLOR_SPACE_TYPE) -> bool {
         || space == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
 }
 
-fn display_names() -> HashMap<String, String> {
+fn display_names() -> HashMap<String, (String, String)> {
     let mut result = HashMap::new();
     // The topology may change between size query and data query.
     for _ in 0..3 {
@@ -139,7 +141,10 @@ fn display_names() -> HashMap<String, String> {
             {
                 result.insert(
                     wide(&source.viewGdiDeviceName),
-                    wide(&target.monitorFriendlyDeviceName),
+                    (
+                        wide(&target.monitorFriendlyDeviceName),
+                        wide(&target.monitorDevicePath).to_lowercase(),
+                    ),
                 );
             }
         }
@@ -177,9 +182,10 @@ fn outputs(factory: &IDXGIFactory2) -> Result<Vec<Output>, String> {
                 info: DisplayInfo {
                     label: names
                         .get(&name)
+                        .map(|x| x.0.clone())
                         .filter(|x| !x.is_empty())
-                        .cloned()
                         .unwrap_or_else(|| name.clone()),
+                    stable_id: names.get(&name).map(|x| x.1.clone()).unwrap_or_default(),
                     name,
                     width: (desc.DesktopCoordinates.right - desc.DesktopCoordinates.left) as u32,
                     height: (desc.DesktopCoordinates.bottom - desc.DesktopCoordinates.top) as u32,
@@ -340,6 +346,15 @@ struct Params {
     peak: f32,
     linear: u32,
     tonemap: u32,
+    exposure: f32,
+    saturation: f32,
+    contrast: f32,
+    gamma: f32,
+    operator: u32,
+    sharpness: f32,
+    texel: [f32; 2],
+    crop_min: [f32; 2],
+    crop_max: [f32; 2],
 }
 
 fn light(is_hdr: bool, paper: f32, peak: f32) -> (f32, f32) {
@@ -397,7 +412,7 @@ struct Wgc {
     _item: GraphicsCaptureItem,
     device: IDirect3DDevice,
     size: SizeInt32,
-    hwnd: HWND,
+    hwnd: Option<HWND>,
 }
 impl Drop for Wgc {
     fn drop(&mut self) {
@@ -410,16 +425,25 @@ enum Source {
     Window(Wgc),
 }
 impl Source {
-    fn new(device: &ID3D11Device, output: &Output, window: Option<HWND>) -> Result<Self, String> {
-        if let Some(hwnd) = window {
+    fn new(
+        device: &ID3D11Device,
+        output: &Output,
+        window: Option<HWND>,
+        cursor: bool,
+    ) -> Result<Self, String> {
+        if window.is_some() || cursor {
             if !GraphicsCaptureSession::IsSupported().map_err(message)? {
                 return Err("Windows Graphics Capture is unavailable".into());
             }
             let interop: IGraphicsCaptureItemInterop =
                 windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
                     .map_err(message)?;
-            let item: GraphicsCaptureItem =
-                unsafe { interop.CreateForWindow(hwnd) }.map_err(message)?;
+            let item: GraphicsCaptureItem = if let Some(hwnd) = window {
+                unsafe { interop.CreateForWindow(hwnd) }
+            } else {
+                unsafe { interop.CreateForMonitor(output.desc.Monitor) }
+            }
+            .map_err(message)?;
             let size = item.Size().map_err(message)?;
             if size.Width <= 0 || size.Height <= 0 {
                 return Err("Source window has no capturable size; restore it first".into());
@@ -444,14 +468,14 @@ impl Source {
                 }
             };
             // Keep the OS capture border; no capture/privacy permission changes.
-            let _ = session.SetIsCursorCaptureEnabled(true);
+            session.SetIsCursorCaptureEnabled(cursor).map_err(message)?;
             let source = Wgc {
                 pool,
                 session,
                 _item: item,
                 device,
                 size,
-                hwnd,
+                hwnd: window,
             };
             source.session.StartCapture().map_err(message)?;
             Ok(Self::Window(source))
@@ -496,13 +520,16 @@ impl Source {
                 }
             }
             Self::Window(window) => {
-                if !unsafe { IsWindow(window.hwnd) }.as_bool() {
+                if window
+                    .hwnd
+                    .is_some_and(|hwnd| !unsafe { IsWindow(hwnd) }.as_bool())
+                {
                     return Err("Source window was closed".into());
                 }
-                // E_POINTER is windows-rs's null return for 'no next frame'.
+                // Empty pools return null; windows-rs 0.58 maps that to Error::empty (S_OK).
                 let mut frame = match window.pool.TryGetNextFrame() {
                     Ok(frame) => frame,
-                    Err(e) if e.code() == E_POINTER => return Ok(None),
+                    Err(e) if e.code().0 == 0 => return Ok(None),
                     Err(e) => return Err(message(e)),
                 };
                 // Drain at most the two-frame pool, keeping the freshest frame.
@@ -611,6 +638,7 @@ pub fn run(
     config: VideoConfig,
     stop: Arc<AtomicBool>,
     stats: Arc<VideoStats>,
+    live: Arc<Mutex<VideoConfig>>,
 ) -> Result<(), String> {
     validate(&config)?;
     let _apartment = Apartment::new()?;
@@ -666,7 +694,8 @@ pub fn run(
         return Err("Source and target must use the same GPU in this prototype".into());
     }
     let (device, context) = device(&target.adapter)?;
-    let mut capture = Source::new(&device, source, source_window)?;
+    let mut cursor_mode = config.image.show_cursor;
+    let mut capture = Source::new(&device, source, source_window, cursor_mode)?;
     struct ShaderCode {
         vertex: Vec<u8>,
         pixel: Vec<u8>,
@@ -687,7 +716,11 @@ pub fn run(
         let desc = DXGI_SWAP_CHAIN_DESC1 {
             Width: target.info.width,
             Height: target.info.height,
-            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            Format: if config.image.bit_depth == 10 {
+                DXGI_FORMAT_R10G10B10A2_UNORM
+            } else {
+                DXGI_FORMAT_B8G8R8A8_UNORM
+            },
             SampleDesc: DXGI_SAMPLE_DESC {
                 Count: 1,
                 Quality: 0,
@@ -719,6 +752,7 @@ pub fn run(
         let mut ps = None;
         let mut buffer = None;
         let mut sampler = None;
+        let mut nearest = None;
         unsafe {
             device
                 .CreateRenderTargetView(&back, None, Some(&mut rtv))
@@ -756,6 +790,21 @@ pub fn run(
                 )
                 .map_err(message)?;
         }
+        unsafe {
+            device.CreateSamplerState(
+                &D3D11_SAMPLER_DESC {
+                    Filter: D3D11_FILTER_MIN_MAG_MIP_POINT,
+                    AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    ComparisonFunc: D3D11_COMPARISON_NEVER,
+                    MaxLOD: f32::MAX,
+                    ..Default::default()
+                },
+                Some(&mut nearest),
+            )
+        }
+        .map_err(message)?;
         let rtv = rtv.ok_or("Render target missing")?;
         let buffer = buffer.ok_or("Shader constants missing")?;
         // The first frame must observe the same DXGI pacing contract as later frames.
@@ -773,7 +822,7 @@ pub fn run(
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context.VSSetShader(vs.as_ref(), None);
             context.PSSetShader(ps.as_ref(), None);
-            context.PSSetSamplers(0, Some(&[sampler]));
+            context.PSSetSamplers(0, Some(&[sampler.clone()]));
             context.PSSetConstantBuffers(0, Some(&[Some(buffer.clone())]));
             context.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
             context.ClearRenderTargetView(&rtv, &[0.0, 0.0, 0.0, 1.0]);
@@ -786,14 +835,24 @@ pub fn run(
         // A waitable swap chain signal grants one present. If capture is idle,
         // retain readiness instead of consuming a second signal without present.
         let mut present_ready = false;
-        let period = Duration::from_secs_f64(1.0 / config.fps as f64);
+        let mut last_tuning = config.clone();
         while !stop.load(Ordering::Acquire) && window.pump() {
             let now = Instant::now();
             if now < next {
                 std::thread::sleep((next - now).min(Duration::from_millis(5)));
                 continue;
             }
-            next = now + period;
+            let config = live
+                .lock()
+                .map_err(|_| "Cài đặt hình ảnh không còn khả dụng.")?
+                .clone();
+            let tuning_changed = config != last_tuning;
+            if config.image.show_cursor != cursor_mode {
+                cursor_mode = config.image.show_cursor;
+                capture = Source::new(&device, source, source_window, cursor_mode)?;
+                copied = None;
+            }
+            next = now + Duration::from_secs_f64(1.0 / config.fps as f64);
             if refresh.elapsed() >= Duration::from_secs(1) {
                 let current = unsafe { source.output.GetDesc1() }.map_err(message)?;
                 let dst = unsafe { target.output.GetDesc1() }.map_err(message)?;
@@ -838,82 +897,121 @@ pub fn run(
                 }
                 present_ready = true;
             }
-            let acquired = match capture.next()? {
-                Some(frame) => frame,
-                None => {
-                    stats.idle.fetch_add(1, Ordering::Relaxed);
-                    continue;
-                }
-            };
-            if !acquired.changed && copied.is_some() {
+            let acquired = capture.next()?;
+            if acquired.as_ref().is_none_or(|f| !f.changed) && copied.is_some() && !tuning_changed {
                 stats.idle.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
-            let texture = &acquired.texture;
-            let mut desc = D3D11_TEXTURE2D_DESC::default();
-            unsafe { texture.GetDesc(&mut desc) };
-            if let Some(size) = acquired.content_size {
-                if size.Width <= 0 || size.Height <= 0 {
-                    stats.idle.fetch_add(1, Ordering::Relaxed);
-                    continue;
+            if let Some(acquired) = acquired {
+                let texture = &acquired.texture;
+                let mut desc = D3D11_TEXTURE2D_DESC::default();
+                unsafe { texture.GetDesc(&mut desc) };
+                if let Some(size) = acquired.content_size {
+                    if size.Width <= 0 || size.Height <= 0 {
+                        stats.idle.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    desc.Width = desc.Width.min(size.Width as u32);
+                    desc.Height = desc.Height.min(size.Height as u32);
                 }
-                desc.Width = desc.Width.min(size.Width as u32);
-                desc.Height = desc.Height.min(size.Height as u32);
+                if desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT
+                    && desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
+                {
+                    return Err("Unsupported capture texture format".into());
+                }
+                if source_hdr && desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT {
+                    return Err(
+                        "HDR capture returned 8-bit pixels; refusing clipped HDR output".into(),
+                    );
+                }
+                if copied.as_ref().is_none_or(|x| {
+                    x.width != desc.Width || x.height != desc.Height || x.format != desc.Format
+                }) {
+                    copied = Some(CaptureTexture::new(&device, desc)?);
+                }
+                let copy = copied.as_ref().ok_or("Capture surface missing")?;
+                if acquired.content_size.is_some() {
+                    let region = D3D11_BOX {
+                        left: 0,
+                        top: 0,
+                        front: 0,
+                        right: desc.Width,
+                        bottom: desc.Height,
+                        back: 1,
+                    };
+                    unsafe {
+                        context.CopySubresourceRegion(
+                            &copy.texture,
+                            0,
+                            0,
+                            0,
+                            0,
+                            texture,
+                            0,
+                            Some(&region),
+                        )
+                    };
+                } else {
+                    unsafe { context.CopyResource(&copy.texture, texture) };
+                }
+                let content_size = acquired.content_size;
+                drop(acquired);
+                capture.after_frame(content_size)?;
+                stats.acquired.fetch_add(1, Ordering::Relaxed);
+                stats.gpu_copies.fetch_add(1, Ordering::Relaxed);
             }
-            if desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT
-                && desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
-            {
-                return Err("Unsupported capture texture format".into());
+            let Some(copy) = copied.as_ref() else {
+                continue;
+            };
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            unsafe {
+                copy.texture.GetDesc(&mut desc);
             }
+            let source_hdr = match config.image.source_color.as_str() {
+                "hdr" => true,
+                "sdr" => false,
+                _ => source_hdr,
+            };
             if source_hdr && desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT {
                 return Err(
-                    "HDR capture returned 8-bit pixels; refusing clipped HDR output".into(),
+                    "Nguồn HDR cần bề mặt FP16; không dùng dữ liệu SDR 8 bit làm HDR.".into(),
                 );
             }
-            if copied.as_ref().is_none_or(|x| {
-                x.width != desc.Width || x.height != desc.Height || x.format != desc.Format
-            }) {
-                copied = Some(CaptureTexture::new(&device, desc)?);
-            }
-            let copy = copied.as_ref().ok_or("Capture surface missing")?;
-            if acquired.content_size.is_some() {
-                let region = D3D11_BOX {
-                    left: 0,
-                    top: 0,
-                    front: 0,
-                    right: desc.Width,
-                    bottom: desc.Height,
-                    back: 1,
-                };
-                unsafe {
-                    context.CopySubresourceRegion(
-                        &copy.texture,
-                        0,
-                        0,
-                        0,
-                        0,
-                        texture,
-                        0,
-                        Some(&region),
-                    )
-                };
-            } else {
-                unsafe { context.CopyResource(&copy.texture, texture) };
-            }
-            let content_size = acquired.content_size;
-            drop(acquired);
-            capture.after_frame(content_size)?;
-            stats.acquired.fetch_add(1, Ordering::Relaxed);
-            stats.gpu_copies.fetch_add(1, Ordering::Relaxed);
             let (scale, peak) = light(source_hdr, config.paper_white, config.source_peak);
+            let crop = if config.layout == "crop_region" {
+                config.image.crop
+            } else {
+                [0.0, 0.0, 1.0, 1.0]
+            };
             let params = Params {
                 scale,
                 peak,
                 linear: u32::from(desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT),
-                tonemap: u32::from(source_hdr),
+                tonemap: u32::from(source_hdr && config.image.tonemap),
+                exposure: config.image.exposure,
+                saturation: config.image.saturation,
+                contrast: config.image.contrast,
+                gamma: config.image.gamma,
+                operator: match config.image.operator.as_str() {
+                    "reinhard" => 1,
+                    "hable" => 2,
+                    "aces" => 3,
+                    _ => 0,
+                },
+                sharpness: if config.image.filter == "sharp" {
+                    config.image.sharpness
+                } else {
+                    0.0
+                },
+                texel: [1.0 / desc.Width as f32, 1.0 / desc.Height as f32],
+                crop_min: [crop[0], crop[1]],
+                crop_max: [crop[0] + crop[2], crop[1] + crop[3]],
             };
             let viewport = viewport(
-                (desc.Width, desc.Height),
+                (
+                    (desc.Width as f32 * crop[2]).max(1.0) as u32,
+                    (desc.Height as f32 * crop[3]).max(1.0) as u32,
+                ),
                 (target.info.width, target.info.height),
                 &config.layout,
             );
@@ -929,15 +1027,24 @@ pub fn run(
                 context.ClearRenderTargetView(&rtv, &[0.0, 0.0, 0.0, 1.0]);
                 context.RSSetViewports(Some(&[viewport]));
                 context.PSSetShaderResources(0, Some(&[Some(copy.view.clone())]));
+                context.PSSetSamplers(
+                    0,
+                    Some(&[if config.image.filter == "point" {
+                        nearest.clone()
+                    } else {
+                        sampler.clone()
+                    }]),
+                );
                 // Flip-model Present unbinds the back buffer from the output merger.
                 context.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
                 context.Draw(3, 0);
                 context.PSSetShaderResources(0, Some(&[None]));
-                swap.Present(1, DXGI_PRESENT(0))
+                swap.Present(u32::from(config.image.vsync), DXGI_PRESENT(0))
                     .ok()
                     .map_err(|e| format!("Output device lost: {}", message(e)))?;
             }
             stats.presented.fetch_add(1, Ordering::Relaxed);
+            last_tuning = config;
             present_ready = false;
         }
         unsafe {
@@ -955,6 +1062,7 @@ pub fn run(
 }
 
 fn validate(config: &VideoConfig) -> Result<(), String> {
+    config.image.validate()?;
     if config.source == config.target {
         return Err("Source and target must be different displays".into());
     }
@@ -968,7 +1076,7 @@ fn validate(config: &VideoConfig) -> Result<(), String> {
     {
         return Err("Invalid HDR luminance parameters".into());
     }
-    if !["fit", "stretch", "top_strip"].contains(&config.layout.as_str()) {
+    if !["fit", "stretch", "top_strip", "crop_region"].contains(&config.layout.as_str()) {
         return Err("Layout must be fit, stretch or top_strip".into());
     }
     Ok(())

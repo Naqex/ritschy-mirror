@@ -1,9 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod audio_mix;
 mod config;
 mod input_share;
+mod obs;
 mod pcm;
+mod processes;
 mod startup;
 mod supervisor;
 mod transport;
@@ -21,6 +24,8 @@ fn main() {
                 | "--write-default"
                 | "--input-status"
                 | "--ui-smoke"
+                | "--remember-displays"
+                | "--obs-preview"
         )
     });
     if cli {
@@ -35,7 +40,13 @@ fn main() {
         if !std::env::args().any(|arg| {
             matches!(
                 arg.as_str(),
-                "--run" | "--inventory" | "--ui-smoke" | "--write-default" | "--input-status"
+                "--run"
+                    | "--inventory"
+                    | "--ui-smoke"
+                    | "--write-default"
+                    | "--input-status"
+                    | "--remember-displays"
+                    | "--obs-preview"
             )
         }) {
             use windows::core::{w, PCWSTR};
@@ -58,11 +69,14 @@ fn execute() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--help") {
         println!("Naqex Mirror · native prototype\n\
-          No arguments: open settings (does not auto-start capture/audio).\n\
+          No arguments: open settings; optionally restore saved enabled jobs.\n\
           --inventory: list active displays and playback devices; no private IDs.\n\
           --ui-smoke: create settings and exit without starting workers.\n\
           --show: open settings even when hidden startup is enabled.\n\
-          --startup: Windows sign-in entrypoint; never starts capture/audio.\n\
+          --preview: open the secondary-PC video page with an embedded OBS preview.\n\
+          --startup: Windows sign-in entrypoint; respects saved restore preferences.\n\
+          --remember-displays --source NAME --target NAME: remember stable display identities only.\n\
+          --obs-preview [--source NAME] [--fullscreen]: open the local OBS capture projector.\n\
           --quit: stop workers and exit the running desktop app.\n\
           --input-status: report PowerToys installation, not peer connectivity.\n\
           --input-settings: open Mouse Without Borders pairing/settings.\n\
@@ -135,6 +149,48 @@ fn execute() -> Result<(), String> {
     let path = value("--config")?
         .map(std::path::PathBuf::from)
         .unwrap_or_else(config::default_path);
+    if args.iter().any(|v| v == "--remember-displays") {
+        let displays = video::list_displays()?;
+        let select = |flag: &str| -> Result<&video::DisplayInfo, String> {
+            let name = value(flag)?.ok_or_else(|| format!("Thiếu {flag}."))?;
+            let found: Vec<_> = displays
+                .iter()
+                .filter(|d| d.name == name || d.label == name)
+                .collect();
+            if found.len() != 1 {
+                return Err("Tên màn hình không có hoặc không duy nhất.".into());
+            }
+            Ok(found[0])
+        };
+        let source = select("--source")?;
+        let target = select("--target")?;
+        if source.stable_id.is_empty()
+            || target.stable_id.is_empty()
+            || source.stable_id == target.stable_id
+        {
+            return Err("Không xác định được hai màn hình riêng biệt.".into());
+        }
+        let mut config = config::Config::load(&path)?;
+        config.source_monitor_id = source.stable_id.clone();
+        config.target_monitor_id = target.stable_id.clone();
+        config.save(&path)?;
+        println!("Đã nhớ danh tính hai màn hình; không khởi chạy luồng.");
+        return Ok(());
+    }
+    if args.iter().any(|v| v == "--obs-preview") {
+        println!(
+            "{}",
+            obs::preview(
+                &value("--source")?.unwrap_or_default(),
+                args.iter().any(|v| v == "--fullscreen"),
+                "keep",
+                "keep",
+                false
+            )?
+            .note
+        );
+        return Ok(());
+    }
     let diagnostic = args
         .iter()
         .any(|arg| matches!(arg.as_str(), "--run" | "--ui-smoke"));

@@ -1,5 +1,84 @@
 # Native prototype implementation and verification
 
+## Version 0.4.0 — 2026-12-01
+
+This section supersedes earlier descriptions of manual saving, source reselection,
+image controls and return-audio selection. Older measurements below remain
+historical checkpoints.
+
+- Valid UI changes save after a 500ms debounce, with an atomic file replacement.
+  Invalid partial input keeps the last valid configuration. Startup registry
+  changes happen only when that preference changes and roll back on save failure.
+- Configuration keeps monitor device paths, endpoint IDs, executable paths and
+  window image/class/title. Reopening resolves these into current GDI/HWND/PID
+  values. Missing selections wait; ambiguous windows are not chosen arbitrarily.
+  Desired video/HDMI/network states survive Quit and can resume after launch;
+  explicit Stop saves the disabled state. Unplug recovery after a job fails is
+  still manual. Preview is opened separately with its saved source/settings.
+- Native image UI and HLSL support HDR→SDR, luminance/Reinhard RGB/Hable/ACES,
+  exposure/saturation/contrast/gamma, point/linear/sharpen filtering, normalized
+  crop, 30/60/120fps, VSync and SDR 8/10bit output. FP16 SDR remains linear scRGB,
+  scale=peak=1, with one output transfer function. The luminance operator is
+  extended Reinhard, not certified BT.2390. Target HDR remains unsupported.
+- Color/cadence/cursor changes update the running worker; bit depth requires
+  restarting it. Static sources redraw when tuning changes. Shaders compile once
+  per process. Presets alter cadence/filtering, not FP16 texture resolution.
+- The cursor checkbox selects WGC monitor capture with Windows cursor composition;
+  cursor-off monitor capture uses DXGI. Window/fullscreen-window sources use WGC
+  with the same cursor flag. WGC's normal capture border is retained.
+- Secondary audio offers one app, multiple apps or system audio. Independent
+  process roots prevent capturing a selected parent/child twice. Per-app captures
+  feed bounded queues and a 5ms mixer, then one UDP stream. System capture excludes
+  OBS by default; process changes are polled each second. OBS transitions can
+  briefly return monitored sound; selected apps are preferable for calls. A mix
+  clamps at unity and can clip when several loud sources overlap. No new mic
+  denoising/echo cancellation is implied.
+- OBS keeps ownership of the USB card. The app controls its existing source via
+  localhost WebSocket and embeds the newly opened source projector in a child
+  host. Closing preview/app closes that projector, preserving OBS. Parent identity,
+  process ownership and DPI context are checked before attaching. Different DPI
+  contexts produce an error rather than resetting OBS's DPI mode. The optional
+  maximize setting applies to Mirror, not a separate projector window.
+  Capture resolution/FPS presets require an advertised resolution; buffering can
+  be kept/auto/off/on. Settings are backed up locally before the first change.
+  Streaming/recording remain OBS tasks. New base64/SHA256 dependencies implement
+  OBS authentication only; LAN audio stays unencrypted protocolv2.
+
+Focused checks already run for this change: config7, mixer2, process-root1 and
+shader compilation passed. Internal UI smoke (including autosave valid/invalid
+input) passed on both desktops. The final embedded-preview UI smoke passed on
+laptop, exit0, tray=true; the real preview reported `parent verified, visible=true`.
+The owner confirmed the capture picture is inside the app and updates normally.
+The preview fits the available pane height, with capture options below it; a
+focused layout assertion and final desktop smoke passed on both machines.
+
+Live WGC cursor smoke initially stopped after one frame because the empty pool
+was incorrectly interpreted as E_POINTER. In windows-rs0.58 a nullable successful
+return becomes `Error::empty()` (HRESULT0). Handling that as idle fixed the run:
+3seconds, exit0, 2presented frames and154idle checks on mostly static content.
+These counters are not a frame-rate benchmark or visual cursor acceptance.
+Final Release build:17.16s, executable1106432bytes, SHA256
+`5B236D78B18FAC08A71FCE91D0BCB21D53DF94F9D045C61F9D2DDE11641D04AA`.
+Both deployed executables match that hash. The earlier WGC cursor diagnostic
+used the same video implementation before the final UI layout adjustment.
+
+A two-source speech trial sent2007 UDP packets with sender-drop0; the main receiver
+received2007, invalid0, but reported273playback drops and133concealed packets.
+Receiver startup/silence contributed549780underrun frames. This establishes
+multi-source API/network progress, **not clean playback or latency acceptance**.
+System capture excluding OBS completed a3second run (143759captured frames,
+599sent packets,3sender drops). A misleading error during deliberate cancellation
+was corrected to Stopped. Earlier single-app LAN speech was heard through USB
+speakers by the owner. Multi-app listening, echo transitions, HDR test patterns
+and game overhead comparisons remain unverified. No broad suite or benchmark was
+added for this UI iteration, following the repository's minimum-testing rule.
+
+Primary references: [WGC nullable next-frame result](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframepool.trygetnextframe),
+[WGC cursor switch](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.iscursorcaptureenabled),
+[SetParent styles and DPI behavior](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setparent),
+[OBS WebSocket protocol](https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md),
+[OBS DirectShow settings](https://github.com/obsproject/obs-studio/blob/master/plugins/win-dshow/win-dshow.cpp).
+
 Date: 2026-11-30. Owner authorized execution of the agreed design. Implementation
 is isolated under `spikes/naqex-mirror/`; upstream C#/build/config/installer files,
 root roadmap/changelog/license and upstream history are preserved. This is a

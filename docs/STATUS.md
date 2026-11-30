@@ -4,7 +4,8 @@ Updated: 2026-12-01. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN and the existing shared
 capture-card/Dell passthrough. Four GPU outputs are occupied. No Computer Use.
 
-The current native version is0.3.0 with redesigned UI and optional Windows startup,
+The current native version is0.4.0 with automatic saving/restoration, image controls,
+multi-app/system audio and embedded OBS preview, alongside Windows startup,
 hidden startup and close-to-tray preferences. It retains the owner-requested direct
 UDP PCM protocolv2 from0.2.0, without an audio key or handshake.
 Current checks and codec comparison are in the direct-LAN section of the evidence.
@@ -28,17 +29,17 @@ Accepted routing and constraints: [design record](REWRITE_PROPOSAL.md).
 |---|---|
 | Upstream audit | `docs/UPSTREAM_AUDIT.md` integrated; findings remain static evidence |
 | Baseline | Unmodified upstream Release build succeeded, hashed; game-workload comparison NOT RUN |
-| Rust build/checks | v0.3 Release build plus focused config/startup tests and desktop smoke; earlier audio/video suite results are historical |
-| Video | DXGI/WGC implementation; bounded live display capture/present smoke passed; no receiver colour/performance acceptance |
+| Rust build/checks | v0.4 Release build, focused config/mixer/process/shader checks and desktop smoke; earlier suite results are historical |
+| Video | DXGI/WGC, image controls and cursor toggle; no receiver HDR colour/performance acceptance |
 | Audio Windows | USB is now console/media default; three-second HDMI bridge startup/shutdown passed; receiver HDMI listening pending |
 | Audio LAN | Same native binary deployed on laptop; selected-process speech sent over LAN and owner confirmed hearing it through gaming USB speakers |
-| Native UI | v0.3 four-page UI; explicit source modes, sliders, optional HKCU startup, hidden startup and configurable X/tray; focused lifecycle smoke; visual acceptance pending |
+| Native UI | v0.4 autosave, stable selections, desired-state restoration; embedded OBS preview verified on laptop and owner confirmed normal picture; focused layout/lifecycle smoke passed on both PCs |
 | Mouse/keyboard | Existing PowerToys paired, bidirectional TCP15101 established; hands-on control/smoothness pending owner feedback |
 | Independent review | Initial native revision reviewed; later direct-LAN change has local tests/self-review, not a new independent sign-off |
 | Packaging | Portable prototype under ignored `spikes/naqex-mirror/target/release/NaqexMirror-kit`; no installer/release |
 
-Phase0-2 gate verification remains open. Do not claim hotplug recovery, stable
-saved identities, HDR correctness, lower game overhead or long-run synchronization
+Phase0-2 gate verification remains open. Do not claim hotplug recovery,
+HDR correctness, lower game overhead or long-run synchronization
 on these results alone. Upstream runtime, license, history and docs are preserved.
 
 ## Repository state

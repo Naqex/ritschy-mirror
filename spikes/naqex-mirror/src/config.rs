@@ -19,6 +19,99 @@ pub enum CaptureMode {
     Fullscreen,
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioSource {
+    #[default]
+    Single,
+    Multiple,
+    System,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct WindowIdentity {
+    pub image: String,
+    pub class: String,
+    pub title: String,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ImageSettings {
+    pub show_cursor: bool,
+    pub preset: String,
+    pub source_color: String,
+    pub operator: String,
+    pub tonemap: bool,
+    pub exposure: f32,
+    pub saturation: f32,
+    pub contrast: f32,
+    pub gamma: f32,
+    pub sharpness: f32,
+    pub filter: String,
+    pub vsync: bool,
+    pub bit_depth: u32,
+    pub crop: [f32; 4],
+}
+impl Default for ImageSettings {
+    fn default() -> Self {
+        Self {
+            show_cursor: false,
+            preset: "balanced".into(),
+            source_color: "auto".into(),
+            operator: "luminance".into(),
+            tonemap: true,
+            exposure: 0.0,
+            saturation: 1.0,
+            contrast: 1.0,
+            gamma: 1.0,
+            sharpness: 0.0,
+            filter: "linear".into(),
+            vsync: true,
+            bit_depth: 8,
+            crop: [0.0, 0.0, 1.0, 1.0],
+        }
+    }
+}
+impl ImageSettings {
+    pub fn validate(&self) -> Result<(), String> {
+        if !matches!(self.source_color.as_str(), "auto" | "sdr" | "hdr")
+            || !matches!(
+                self.operator.as_str(),
+                "luminance" | "reinhard" | "hable" | "aces"
+            )
+            || !matches!(self.filter.as_str(), "point" | "linear" | "sharp")
+            || ![8, 10].contains(&self.bit_depth)
+        {
+            return Err("Chế độ hình ảnh không hợp lệ.".into());
+        }
+        for (value, min, max) in [
+            (self.exposure, -5.0, 5.0),
+            (self.saturation, 0.0, 2.0),
+            (self.contrast, 0.1, 2.0),
+            (self.gamma, 0.2, 3.0),
+            (self.sharpness, 0.0, 1.0),
+        ] {
+            if !value.is_finite() || !(min..=max).contains(&value) {
+                return Err("Thông số màu sắc nằm ngoài khoảng hỗ trợ.".into());
+            }
+        }
+        let [x, y, w, h] = self.crop;
+        if self.crop.iter().any(|v| !v.is_finite())
+            || x < 0.0
+            || y < 0.0
+            || w <= 0.0
+            || h <= 0.0
+            || x + w > 1.00001
+            || y + h > 1.00001
+        {
+            return Err("Vùng cắt phải nằm trong ảnh nguồn.".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -28,6 +121,21 @@ pub struct Config {
     pub start_with_windows: bool,
     pub start_hidden: bool,
     pub close_to_tray: bool,
+    pub resume_on_launch: bool,
+    pub video_enabled: bool,
+    pub bridge_enabled: bool,
+    pub network_enabled: bool,
+    pub source_monitor_id: String,
+    pub target_monitor_id: String,
+    pub source_window: WindowIdentity,
+    pub image: ImageSettings,
+    pub audio_source: AudioSource,
+    pub return_apps: Vec<String>,
+    pub exclude_obs: bool,
+    pub obs_source: String,
+    pub obs_fullscreen: bool,
+    pub obs_quality: String,
+    pub obs_buffering: String,
     pub source_display: String,
     pub target_display: String,
     pub fps: u32,
@@ -53,6 +161,21 @@ impl Default for Config {
             start_with_windows: false,
             start_hidden: false,
             close_to_tray: true,
+            resume_on_launch: true,
+            video_enabled: false,
+            bridge_enabled: false,
+            network_enabled: false,
+            source_monitor_id: String::new(),
+            target_monitor_id: String::new(),
+            source_window: WindowIdentity::default(),
+            image: ImageSettings::default(),
+            audio_source: AudioSource::Single,
+            return_apps: Vec::new(),
+            exclude_obs: true,
+            obs_source: String::new(),
+            obs_fullscreen: false,
+            obs_quality: "keep".into(),
+            obs_buffering: "keep".into(),
             source_display: String::new(),
             target_display: String::new(),
             fps: 60,
@@ -73,6 +196,17 @@ impl Default for Config {
 
 impl Config {
     pub fn validate(&self) -> Result<(), String> {
+        self.image.validate()?;
+        if !matches!(
+            self.obs_quality.as_str(),
+            "keep" | "720p30" | "1080p30" | "1080p60"
+        ) || !matches!(self.obs_buffering.as_str(), "keep" | "auto" | "off" | "on")
+        {
+            return Err("Chế độ capture OBS không hợp lệ.".into());
+        }
+        if self.return_apps.len() > 16 {
+            return Err("Chọn tối đa 16 ứng dụng gửi âm thanh.".into());
+        }
         if self.version != 1 {
             return Err("Phiên bản cấu hình chưa được hỗ trợ.".into());
         }
@@ -86,7 +220,10 @@ impl Config {
         {
             return Err("Thông số độ sáng HDR không hợp lệ.".into());
         }
-        if !matches!(self.layout.as_str(), "fit" | "stretch" | "top_strip") {
+        if !matches!(
+            self.layout.as_str(),
+            "fit" | "stretch" | "top_strip" | "crop_region"
+        ) {
             return Err("Cách hiển thị không được hỗ trợ.".into());
         }
         for gain in [self.game_gain, self.return_gain] {
@@ -192,6 +329,15 @@ pub fn default_path() -> PathBuf {
 }
 
 pub fn validate_audio_process(pid: u32) -> Result<(), String> {
+    let name = process_image(pid)?;
+    let base = name.rsplit(['\\', '/']).next().unwrap_or("");
+    if matches!(base, "obs64.exe" | "obs32.exe" | "naqex-mirror.exe") {
+        return Err("Không gửi tiếng OBS hoặc Naqex Mirror về máy chính.".into());
+    }
+    Ok(())
+}
+
+pub fn process_image(pid: u32) -> Result<String, String> {
     use windows::core::PWSTR;
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -216,26 +362,55 @@ pub fn validate_audio_process(pid: u32) -> Result<(), String> {
         let _ = windows::Win32::Foundation::CloseHandle(handle);
     }
     result.map_err(|_| "Không xác nhận được ứng dụng gửi tiếng.".to_string())?;
-    let name = String::from_utf16_lossy(&name[..size as usize]);
-    let base = name
-        .rsplit(['\\', '/'])
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if matches!(
-        base.as_str(),
-        "obs64.exe" | "obs32.exe" | "naqex-mirror.exe"
-    ) {
-        return Err(
-            "Không gửi tiếng OBS hoặc Naqex Mirror về PC chính; chọn Discord/ứng dụng gốc.".into(),
-        );
-    }
-    Ok(())
+    Ok(String::from_utf16_lossy(&name[..size as usize]).to_lowercase())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stores_stable_choices_and_desired_jobs_without_reusing_runtime_handles() {
+        let path = std::env::temp_dir().join(format!("naqex-stable-{}.json", std::process::id()));
+        let config = Config {
+            source_monitor_id: "monitor-source".into(),
+            target_monitor_id: "monitor-target".into(),
+            video_enabled: true,
+            network_enabled: true,
+            return_apps: vec!["test-app.exe".into()],
+            source_window: WindowIdentity {
+                image: "app.exe".into(),
+                class: "Window".into(),
+                title: "Test".into(),
+            },
+            ..Default::default()
+        };
+        config.save(&path).unwrap();
+        let saved = Config::load(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(saved.video_enabled && saved.network_enabled && saved.resume_on_launch);
+        assert_eq!(saved.source_monitor_id, "monitor-source");
+        assert_eq!(saved.return_apps, vec!["test-app.exe"]);
+        assert_eq!(saved.source_window.class, "Window");
+        assert_eq!(saved.return_process_id, 0);
+    }
+    #[test]
+    fn image_rejects_invalid_crop_and_keeps_sdr_neutral_defaults() {
+        let mut image = ImageSettings::default();
+        assert_eq!(
+            (
+                image.exposure,
+                image.saturation,
+                image.contrast,
+                image.gamma
+            ),
+            (0.0, 1.0, 1.0, 1.0)
+        );
+        image.crop = [0.6, 0.0, 0.5, 1.0];
+        assert!(image.validate().is_err());
+        image.crop = [0.0, 0.0, 1.0, 1.0];
+        image.exposure = f32::NAN;
+        assert!(image.validate().is_err());
+    }
     #[test]
     fn defaults_do_not_enable_network_or_pick_displays() {
         let config = Config::default();

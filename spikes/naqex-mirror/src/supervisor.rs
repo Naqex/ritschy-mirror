@@ -1,12 +1,12 @@
 use crate::{
     audio,
-    config::{Config, Role},
+    config::{AudioSource, Config, Role},
     transport, video,
 };
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
     mpsc::{self, Receiver, TryRecvError},
-    Arc,
+    Arc, Mutex,
 };
 use std::thread::{self, JoinHandle};
 
@@ -25,6 +25,7 @@ pub struct Job {
     pub video_stats: Arc<video::VideoStats>,
     pub gain: Arc<AtomicU32>,
     pub status: String,
+    pub video_settings: Option<Arc<Mutex<video::VideoConfig>>>,
 }
 
 impl Job {
@@ -41,6 +42,7 @@ impl Job {
                 video_stats: Arc::default(),
                 gain: Arc::new(AtomicU32::new(gain.to_bits())),
                 status: "Đang khởi tạo…".into(),
+                video_settings: None,
             },
             tx,
         )
@@ -66,7 +68,11 @@ impl Job {
                         let _ = events.send(Event::Stopped(format!("{name}: đã dừng")));
                     }
                     Ok(Err(error)) => {
-                        let _ = events.send(Event::Failed(format!("{name}: {error}")));
+                        if stop.load(Ordering::Acquire) {
+                            let _ = events.send(Event::Stopped(format!("{name}: đã dừng")));
+                        } else {
+                            let _ = events.send(Event::Failed(format!("{name}: {error}")));
+                        }
                     }
                     Err(_) => {
                         let _ =
@@ -95,10 +101,15 @@ impl Job {
             paper_white: config.paper_white,
             source_peak: config.source_peak,
             layout: config.layout.clone(),
+            image: config.image.clone(),
         };
         let (mut job, tx) = Self::new(1.0);
         let stats = job.video_stats.clone();
-        job.spawn("Video", tx, move |stop| video::run(settings, stop, stats))?;
+        let live = Arc::new(Mutex::new(settings.clone()));
+        job.video_settings = Some(live.clone());
+        job.spawn("Video", tx, move |stop| {
+            video::run(settings, stop, stats, live)
+        })?;
         job.status = "Đang chạy; xem bộ đếm để xác nhận frame.".into();
         Ok(job)
     }
@@ -180,15 +191,33 @@ impl Job {
                 job.status = "Đang chờ/nhận tiếng laptop; xem bộ đếm gói nhận.".into();
             }
             Role::Secondary => {
-                if config.return_process_id == 0 || config.return_process_id == std::process::id() {
-                    return Err("Chọn ứng dụng gửi tiếng, ví dụ Discord.".into());
-                }
-                crate::config::validate_audio_process(config.return_process_id)?;
                 let stats = job.audio_stats.clone();
-                let pid = config.return_process_id;
-                job.spawn("Lấy tiếng ứng dụng", tx.clone(), move |stop| {
-                    audio::capture(audio::CaptureMode::IncludeProcess(pid), pcm_tx, stop, stats)
-                })?;
+                if config.audio_source == AudioSource::System {
+                    let exclude = config.exclude_obs;
+                    job.spawn("Lấy tiếng toàn máy", tx.clone(), move |stop| {
+                        crate::audio_mix::system(exclude, pcm_tx, stop, stats)
+                    })?;
+                } else {
+                    let mut pids =
+                        crate::processes::roots(&crate::processes::list()?, &config.return_apps);
+                    if pids.is_empty() && config.return_process_id != 0 {
+                        pids.push(config.return_process_id);
+                    }
+                    if pids.is_empty() {
+                        return Err("Chưa có ứng dụng đã chọn đang chạy.".into());
+                    }
+                    for pid in &pids {
+                        crate::config::validate_audio_process(*pid)?;
+                    }
+                    let images = config.return_apps.clone();
+                    job.spawn("Lấy tiếng ứng dụng", tx.clone(), move |stop| {
+                        if images.is_empty() {
+                            crate::audio_mix::selected(pids, pcm_tx, stop, stats)
+                        } else {
+                            crate::audio_mix::selected_apps(images, pcm_tx, stop, stats)
+                        }
+                    })?;
+                }
                 let stats = job.network_stats.clone();
                 job.spawn("Gửi LAN", tx, move |stop| {
                     transport::send_audio(settings, pcm_rx, stop, stats)
@@ -252,6 +281,17 @@ impl Job {
 
     pub fn is_stopping(&self) -> bool {
         self.stop.load(Ordering::Acquire)
+    }
+    pub fn update_image(&self, config: &Config) {
+        if let Some(live) = &self.video_settings {
+            if let Ok(mut v) = live.lock() {
+                v.fps = config.fps;
+                v.paper_white = config.paper_white;
+                v.source_peak = config.source_peak;
+                v.layout = config.layout.clone();
+                v.image = config.image.clone();
+            }
+        }
     }
     pub fn failure(&self) -> Option<&str> {
         self.failure.as_deref()

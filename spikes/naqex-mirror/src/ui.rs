@@ -1,7 +1,7 @@
 use crate::{
     audio,
-    config::{self, CaptureMode, Config, Role},
-    input_share, startup,
+    config::{self, AudioSource, CaptureMode, Config, Role},
+    input_share, obs, startup,
     supervisor::Job,
     video,
 };
@@ -9,6 +9,7 @@ use std::{
     cell::{Cell, RefCell},
     mem::size_of,
     path::PathBuf,
+    time::{Duration, Instant},
 };
 use windows::core::{s, w, PCWSTR};
 use windows::Win32::{
@@ -50,7 +51,35 @@ const CLOSE: usize = 118;
 const VIDEO: usize = 201;
 const BRIDGE: usize = 202;
 const NETWORK: usize = 203;
-const SAVE: usize = 204;
+const RESTORE: usize = 119;
+const PRESET: usize = 120;
+const SOURCE_COLOR: usize = 121;
+const TONEMAP: usize = 122;
+const OPERATOR: usize = 123;
+const PAPER: usize = 124;
+const PEAK: usize = 125;
+const EXPOSURE: usize = 126;
+const SATURATION: usize = 127;
+const CONTRAST: usize = 128;
+const GAMMA: usize = 129;
+const FILTER: usize = 130;
+const SHARPNESS: usize = 131;
+const DEPTH: usize = 132;
+const VSYNC: usize = 133;
+const CROP_X: usize = 134;
+const CROP_Y: usize = 135;
+const CROP_W: usize = 136;
+const CROP_H: usize = 137;
+const AUDIO_MODE: usize = 138;
+const APP_MULTI: usize = 139;
+const EXCLUDE_OBS: usize = 140;
+const OBS_SOURCE: usize = 141;
+const OBS_FULLSCREEN: usize = 142;
+const OBS_QUALITY: usize = 143;
+const OBS_BUFFERING: usize = 144;
+const CURSOR: usize = 145;
+const PREVIEW_HOST: usize = 310;
+const PREVIEW: usize = 209;
 const REFRESH: usize = 205;
 const HIDE: usize = 206;
 const INPUT: usize = 207;
@@ -163,6 +192,9 @@ enum Visibility {
     All,
     Main,
     Secondary,
+    SingleApp,
+    MultipleApps,
+    SystemAudio,
     Display,
     Window,
 }
@@ -212,6 +244,15 @@ struct State {
     smoke: bool,
     smoke_step: usize,
     next_label: usize,
+    app_images: Vec<String>,
+    obs_sources: Vec<String>,
+    pending_save: Option<Instant>,
+    last_saved: Vec<u8>,
+    startup_synced: bool,
+    restore_attempted: [bool; 3],
+    restore_check: Instant,
+    obs_task: Option<std::thread::JoinHandle<Result<obs::PreviewResult, String>>>,
+    preview: Option<obs::EmbeddedPreview>,
 }
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
@@ -364,7 +405,10 @@ impl State {
         (value as i64 * 96 / self.dpi as i64) as i32
     }
     fn busy(&self) -> bool {
-        self.video.is_some() || self.bridge.is_some() || self.network.is_some()
+        self.video.is_some()
+            || self.bridge.is_some()
+            || self.network.is_some()
+            || self.obs_task.is_some()
     }
     fn visible(&self, item: &Item) -> bool {
         if item.page.is_some_and(|page| page != self.page) {
@@ -374,8 +418,24 @@ impl State {
             Visibility::All => true,
             Visibility::Main => self.config.role == Role::Gaming,
             Visibility::Secondary => self.config.role == Role::Secondary,
-            Visibility::Display => self.config.capture_mode == CaptureMode::Display,
-            Visibility::Window => self.config.capture_mode != CaptureMode::Display,
+            Visibility::SingleApp => {
+                self.config.role == Role::Secondary
+                    && self.config.audio_source == AudioSource::Single
+            }
+            Visibility::MultipleApps => {
+                self.config.role == Role::Secondary
+                    && self.config.audio_source == AudioSource::Multiple
+            }
+            Visibility::SystemAudio => {
+                self.config.role == Role::Secondary
+                    && self.config.audio_source == AudioSource::System
+            }
+            Visibility::Display => {
+                self.config.role == Role::Gaming && self.config.capture_mode == CaptureMode::Display
+            }
+            Visibility::Window => {
+                self.config.role == Role::Gaming && self.config.capture_mode != CaptureMode::Display
+            }
         }
     }
     fn make_fonts(&mut self) {
@@ -679,25 +739,14 @@ impl State {
             false,
             Font::Body,
         )?;
-        self.item(
-            SAVE,
-            None,
-            Visibility::All,
-            w!("BUTTON"),
-            "Lưu cài đặt",
-            WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
-            [0, 0, 144, 34],
-            false,
-            Font::Body,
-        )?;
         self.label(
             Page::Video,
-            Visibility::All,
+            Visibility::Main,
             "Nguồn và đầu ra",
             0,
             Font::Heading,
         )?;
-        self.combo(Page::Video, Visibility::All, MODE, "Nguồn ghi", 48)?;
+        self.combo(Page::Video, Visibility::Main, MODE, "Nguồn ghi", 48)?;
         self.combo(
             Page::Video,
             Visibility::Display,
@@ -727,12 +776,12 @@ impl State {
             true,
             Font::Body,
         )?;
-        self.combo(Page::Video, Visibility::All, TARGET, "Màn hình xuất", 152)?;
-        self.combo(Page::Video, Visibility::All, LAYOUT, "Cách hiển thị", 204)?;
-        self.combo(Page::Video, Visibility::All, FPS, "Tốc độ khung hình", 256)?;
+        self.combo(Page::Video, Visibility::Main, TARGET, "Màn hình xuất", 152)?;
+        self.combo(Page::Video, Visibility::Main, LAYOUT, "Cách hiển thị", 204)?;
+        self.combo(Page::Video, Visibility::Main, FPS, "Tốc độ khung hình", 256)?;
         self.button(
             Page::Video,
-            Visibility::All,
+            Visibility::Main,
             VIDEO,
             "Bắt đầu truyền hình",
             312,
@@ -741,7 +790,7 @@ impl State {
         self.item(
             VIDEO_STATE,
             Some(Page::Video),
-            Visibility::All,
+            Visibility::Main,
             w!("STATIC"),
             "Đã dừng",
             WINDOW_STYLE(0),
@@ -805,7 +854,39 @@ impl State {
             0,
             Font::Heading,
         )?;
-        self.combo(Page::Audio, Visibility::Secondary, APP, "Ứng dụng", 48)?;
+        self.combo(
+            Page::Audio,
+            Visibility::Secondary,
+            AUDIO_MODE,
+            "Nguồn âm thanh",
+            48,
+        )?;
+        self.combo(Page::Audio, Visibility::SingleApp, APP, "Ứng dụng", 100)?;
+        self.item(
+            APP_MULTI,
+            Some(Page::Audio),
+            Visibility::MultipleApps,
+            w!("LISTBOX"),
+            "",
+            WS_TABSTOP
+                | WS_BORDER
+                | WS_VSCROLL
+                | WINDOW_STYLE((LBS_MULTIPLESEL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32),
+            [176, 100, 616, 160],
+            true,
+            Font::Body,
+        )?;
+        self.item(
+            EXCLUDE_OBS,
+            Some(Page::Audio),
+            Visibility::SystemAudio,
+            w!("BUTTON"),
+            "Loại âm thanh OBS khi gửi toàn máy",
+            WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+            [176, 100, 616, 28],
+            true,
+            Font::Body,
+        )?;
         self.button(
             Page::Audio,
             Visibility::All,
@@ -928,10 +1009,188 @@ impl State {
             true,
             Font::Body,
         )?;
+        self.item(
+            RESTORE,
+            Some(Page::Settings),
+            Visibility::All,
+            w!("BUTTON"),
+            "Khôi phục các luồng đang bật khi mở ứng dụng",
+            WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+            [0, 202, 792, 30],
+            true,
+            Font::Body,
+        )?;
+        self.label(
+            Page::Video,
+            Visibility::Main,
+            "Chất lượng và màu sắc · đầu ra SDR",
+            390,
+            Font::Heading,
+        )?;
+        for (id, title, y) in [
+            (PRESET, "Cấu hình nhanh", 438),
+            (SOURCE_COLOR, "Nguồn màu", 490),
+            (OPERATOR, "Chuyển HDR → SDR", 542),
+            (FILTER, "Bộ lọc ảnh", 594),
+            (DEPTH, "Độ sâu màu SDR", 646),
+        ] {
+            self.combo(Page::Video, Visibility::Main, id, title, y)?;
+        }
+        self.item(
+            TONEMAP,
+            Some(Page::Video),
+            Visibility::Main,
+            w!("BUTTON"),
+            "Bật chuyển HDR sang SDR",
+            WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+            [176, 698, 616, 28],
+            true,
+            Font::Body,
+        )?;
+        self.item(
+            VSYNC,
+            Some(Page::Video),
+            Visibility::Main,
+            w!("BUTTON"),
+            "Đồng bộ khung hình (VSync)",
+            WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+            [176, 742, 616, 28],
+            true,
+            Font::Body,
+        )?;
+        for (id, title, y) in [
+            (PAPER, "Trắng SDR (nit)", 794),
+            (PEAK, "Đỉnh nguồn HDR (nit)", 846),
+            (EXPOSURE, "Phơi sáng (EV)", 898),
+            (SATURATION, "Độ bão hòa", 950),
+            (CONTRAST, "Độ tương phản", 1002),
+            (GAMMA, "Gamma", 1054),
+            (SHARPNESS, "Độ sắc nét (0–1)", 1106),
+            (CROP_X, "Cắt · trái (%)", 1158),
+            (CROP_Y, "Cắt · trên (%)", 1210),
+            (CROP_W, "Cắt · rộng (%)", 1262),
+            (CROP_H, "Cắt · cao (%)", 1314),
+        ] {
+            self.row(
+                Page::Video,
+                Visibility::Main,
+                id,
+                title,
+                y,
+                w!("EDIT"),
+                WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            )?;
+        }
+        self.combo(
+            Page::Video,
+            Visibility::Secondary,
+            OBS_SOURCE,
+            "Nguồn trong OBS",
+            0,
+        )?;
+        self.item(
+            OBS_FULLSCREEN,
+            Some(Page::Video),
+            Visibility::Secondary,
+            w!("BUTTON"),
+            "Phóng to khi xem trước",
+            WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+            [416, 48, 376, 28],
+            true,
+            Font::Body,
+        )?;
+        self.button(
+            Page::Video,
+            Visibility::Secondary,
+            PREVIEW,
+            "Mở xem trước OBS",
+            48,
+            220,
+        )?;
+        self.combo(
+            Page::Video,
+            Visibility::Secondary,
+            OBS_QUALITY,
+            "Chế độ capture",
+            500,
+        )?;
+        self.combo(
+            Page::Video,
+            Visibility::Secondary,
+            OBS_BUFFERING,
+            "Bộ đệm capture",
+            552,
+        )?;
+        self.item(
+            PREVIEW_HOST,
+            Some(Page::Video),
+            Visibility::Secondary,
+            w!("STATIC"),
+            "Chưa mở xem trước",
+            WS_CLIPCHILDREN | WS_BORDER,
+            [0, 96, 792, 360],
+            true,
+            Font::Body,
+        )?;
+        self.item(
+            CURSOR,
+            Some(Page::Video),
+            Visibility::Main,
+            w!("BUTTON"),
+            "Hiện con trỏ chuột",
+            WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+            [176, 354, 616, 28],
+            true,
+            Font::Body,
+        )?;
         for (id, labels) in [
             (ROLE, vec!["Máy chính", "Máy phụ"]),
             (MODE, vec!["Màn hình", "Cửa sổ", "Ứng dụng toàn màn hình"]),
-            (LAYOUT, vec!["Giữ tỉ lệ", "Kéo giãn", "Dải phía trên"]),
+            (
+                LAYOUT,
+                vec!["Giữ tỉ lệ", "Kéo giãn", "Dải phía trên", "Cắt vùng"],
+            ),
+            (
+                PRESET,
+                vec![
+                    "Tiết kiệm · 30 fps",
+                    "Cân bằng · 60 fps",
+                    "Chi tiết · 60 fps",
+                    "Tùy chỉnh",
+                ],
+            ),
+            (SOURCE_COLOR, vec!["Tự nhận diện", "SDR", "HDR (scRGB)"]),
+            (
+                OPERATOR,
+                vec!["Reinhard theo độ sáng", "Reinhard RGB", "Hable", "ACES"],
+            ),
+            (
+                FILTER,
+                vec!["Điểm ảnh · ít lấy mẫu", "Bilinear", "Bilinear + tăng nét"],
+            ),
+            (DEPTH, vec!["8 bit · khuyên dùng cho card", "10 bit SDR"]),
+            (
+                AUDIO_MODE,
+                vec!["Một ứng dụng", "Nhiều ứng dụng", "Toàn máy"],
+            ),
+            (
+                OBS_QUALITY,
+                vec![
+                    "Giữ thiết lập OBS",
+                    "720p · 30 fps",
+                    "1080p · 30 fps",
+                    "1080p · 60 fps",
+                ],
+            ),
+            (
+                OBS_BUFFERING,
+                vec![
+                    "Giữ thiết lập OBS",
+                    "Tự động",
+                    "Tắt · ưu tiên độ trễ",
+                    "Bật · ưu tiên ổn định",
+                ],
+            ),
             (FPS, vec!["30 fps", "60 fps", "120 fps"]),
             (CLOSE, vec!["Thu xuống khay hệ thống", "Thoát ứng dụng"]),
         ] {
@@ -953,6 +1212,7 @@ impl State {
             match self.config.layout.as_str() {
                 "stretch" => 1,
                 "top_strip" => 2,
+                "crop_region" => 3,
                 _ => 0,
             },
         );
@@ -971,9 +1231,256 @@ impl State {
         set_text(self.hwnd, BIND, &self.config.network_bind);
         set_text(self.hwnd, PEER, &self.config.network_peer);
         set_text(self.hwnd, JITTER, &self.config.jitter_ms.to_string());
+        select(self.hwnd, AUDIO_MODE, self.config.audio_source as usize);
+        check(self.hwnd, RESTORE, self.config.resume_on_launch);
+        check(self.hwnd, EXCLUDE_OBS, self.config.exclude_obs);
+        check(self.hwnd, OBS_FULLSCREEN, self.config.obs_fullscreen);
+        check(self.hwnd, CURSOR, self.config.image.show_cursor);
+        select(
+            self.hwnd,
+            OBS_QUALITY,
+            match self.config.obs_quality.as_str() {
+                "720p30" => 1,
+                "1080p30" => 2,
+                "1080p60" => 3,
+                _ => 0,
+            },
+        );
+        select(
+            self.hwnd,
+            OBS_BUFFERING,
+            match self.config.obs_buffering.as_str() {
+                "auto" => 1,
+                "off" => 2,
+                "on" => 3,
+                _ => 0,
+            },
+        );
+        self.write_image_controls();
         self.make_fonts();
         self.update_gains();
         Ok(())
+    }
+    fn write_image_controls(&self) {
+        let image = &self.config.image;
+        select(
+            self.hwnd,
+            PRESET,
+            match image.preset.as_str() {
+                "economy" => 0,
+                "balanced" => 1,
+                "quality" => 2,
+                _ => 3,
+            },
+        );
+        select(
+            self.hwnd,
+            SOURCE_COLOR,
+            match image.source_color.as_str() {
+                "sdr" => 1,
+                "hdr" => 2,
+                _ => 0,
+            },
+        );
+        select(
+            self.hwnd,
+            OPERATOR,
+            match image.operator.as_str() {
+                "reinhard" => 1,
+                "hable" => 2,
+                "aces" => 3,
+                _ => 0,
+            },
+        );
+        select(
+            self.hwnd,
+            FILTER,
+            match image.filter.as_str() {
+                "point" => 0,
+                "sharp" => 2,
+                _ => 1,
+            },
+        );
+        select(self.hwnd, DEPTH, usize::from(image.bit_depth == 10));
+        check(self.hwnd, TONEMAP, image.tonemap);
+        check(self.hwnd, VSYNC, image.vsync);
+        for (id, value) in [
+            (PAPER, self.config.paper_white),
+            (PEAK, self.config.source_peak),
+            (EXPOSURE, image.exposure),
+            (SATURATION, image.saturation),
+            (CONTRAST, image.contrast),
+            (GAMMA, image.gamma),
+            (SHARPNESS, image.sharpness),
+            (CROP_X, image.crop[0] * 100.0),
+            (CROP_Y, image.crop[1] * 100.0),
+            (CROP_W, image.crop[2] * 100.0),
+            (CROP_H, image.crop[3] * 100.0),
+        ] {
+            set_text(self.hwnd, id, &format!("{value:.2}"));
+        }
+    }
+    fn window_identity(&self, key: &str) -> config::WindowIdentity {
+        let Some((pid, title, _)) = self.windows.iter().find(|v| v.2 == key) else {
+            return config::WindowIdentity::default();
+        };
+        let Some(raw) = key
+            .strip_prefix("window:")
+            .and_then(|v| v.parse::<usize>().ok())
+        else {
+            return config::WindowIdentity::default();
+        };
+        let mut class = [0u16; 256];
+        let count = unsafe { GetClassNameW(HWND(raw as *mut _), &mut class) };
+        config::WindowIdentity {
+            image: config::process_image(*pid).unwrap_or_default(),
+            class: String::from_utf16_lossy(&class[..count.max(0) as usize]),
+            title: title.clone(),
+        }
+    }
+    fn restore_source(&mut self) {
+        for (identity, current) in [
+            (
+                &self.config.source_monitor_id,
+                &mut self.config.source_display,
+            ),
+            (
+                &self.config.target_monitor_id,
+                &mut self.config.target_display,
+            ),
+        ] {
+            if !identity.is_empty() {
+                let found: Vec<_> = self
+                    .displays
+                    .iter()
+                    .filter(|d| d.stable_id == *identity)
+                    .collect();
+                if found.len() == 1 {
+                    *current = found[0].name.clone();
+                }
+            }
+        }
+        if self.config.capture_mode != CaptureMode::Display
+            && !self.config.source_window.image.is_empty()
+        {
+            self.config.source_display.clear();
+            let candidates: Vec<_> = self
+                .windows
+                .iter()
+                .filter(|v| {
+                    let identity = self.window_identity(&v.2);
+                    identity.image == self.config.source_window.image
+                        && identity.class == self.config.source_window.class
+                })
+                .collect();
+            let exact: Vec<_> = candidates
+                .iter()
+                .filter(|v| v.1 == self.config.source_window.title)
+                .collect();
+            if exact.len() == 1 {
+                self.config.source_display = exact[0].2.clone();
+            } else if candidates.len() == 1 {
+                self.config.source_display = candidates[0].2.clone();
+            }
+        }
+    }
+    fn schedule_save(&mut self) {
+        if !self.smoke {
+            self.pending_save = Some(Instant::now() + Duration::from_millis(500));
+        }
+    }
+    fn flush_save(&mut self) -> Result<(), String> {
+        if self.smoke {
+            return Ok(());
+        }
+        self.read()?;
+        let bytes = serde_json::to_vec(&self.config).map_err(|e| e.to_string())?;
+        if bytes == self.last_saved {
+            self.pending_save = None;
+            return Ok(());
+        }
+        let previous = if self.startup_synced != self.config.start_with_windows {
+            let old = startup::command()?;
+            startup::apply(self.config.start_with_windows, &self.path)?;
+            Some(old)
+        } else {
+            None
+        };
+        if let Err(error) = self.config.save(&self.path) {
+            if let Some(old) = previous {
+                startup::restore(old.as_deref())?;
+            }
+            return Err(error);
+        }
+        self.startup_synced = self.config.start_with_windows;
+        self.last_saved = bytes;
+        self.pending_save = None;
+        self.note = "Đã tự lưu".into();
+        self.error = None;
+        if let Some(job) = &self.video {
+            job.update_image(&self.config);
+        }
+        Ok(())
+    }
+    fn restore_jobs(&mut self) {
+        if self.smoke || !self.config.resume_on_launch || self.closing {
+            return;
+        }
+        let wanted = [
+            self.config.video_enabled,
+            self.config.bridge_enabled,
+            self.config.network_enabled,
+        ];
+        for (i, on) in wanted.into_iter().enumerate() {
+            if !on || self.restore_attempted[i] {
+                continue;
+            }
+            let ready = match i {
+                0 => {
+                    !self.config.source_display.is_empty() && !self.config.target_display.is_empty()
+                }
+                1 => {
+                    self.devices.iter().any(|d| d.id == self.config.hdmi_device)
+                        && self
+                            .devices
+                            .iter()
+                            .any(|d| d.id == self.config.listening_device)
+                }
+                _ => {
+                    self.config.role == Role::Gaming
+                        || self.config.audio_source == AudioSource::System
+                        || self
+                            .app_images
+                            .iter()
+                            .zip(&self.apps)
+                            .any(|(image, (pid, _))| {
+                                *pid != 0 && self.config.return_apps.contains(image)
+                            })
+                }
+            };
+            if !ready {
+                self.note = "Đang chờ nguồn đã lưu…".into();
+                continue;
+            }
+            self.restore_attempted[i] = true;
+            let result = match i {
+                0 if self.config.role == Role::Gaming => Job::video(&self.config),
+                1 if self.config.role == Role::Gaming => Job::bridge(&self.config),
+                2 => Job::network(&self.config),
+                _ => continue,
+            };
+            match result {
+                Ok(job) => {
+                    match i {
+                        0 => self.video = Some(job),
+                        1 => self.bridge = Some(job),
+                        _ => self.network = Some(job),
+                    }
+                    self.note.clear();
+                }
+                Err(e) => self.error = Some(e),
+            }
+        }
     }
     fn source_windows(&mut self) {
         let filtered: Vec<_> = self
@@ -1011,6 +1518,7 @@ impl State {
         self.displays = video::list_displays()?;
         self.devices = audio::list_devices()?;
         self.windows = application_windows();
+        self.restore_source();
         let labels: Vec<_> = self
             .displays
             .iter()
@@ -1078,11 +1586,30 @@ impl State {
                 .position(|v| v.id == self.config.listening_device),
         );
         self.apps.clear();
-        for (pid, title, _) in &self.windows {
-            if !self.apps.iter().any(|v| v.0 == *pid)
-                && config::validate_audio_process(*pid).is_ok()
+        self.app_images.clear();
+        let processes = crate::processes::list()?;
+        for process in processes {
+            if self.app_images.contains(&process.image)
+                || config::validate_audio_process(process.pid).is_err()
             {
-                self.apps.push((*pid, title.clone()));
+                continue;
+            }
+            let name = process
+                .image
+                .rsplit('\\')
+                .next()
+                .unwrap_or(&process.image)
+                .to_string();
+            self.app_images.push(process.image);
+            self.apps.push((process.pid, name));
+        }
+        for image in &self.config.return_apps {
+            if !self.app_images.contains(image) {
+                self.app_images.push(image.clone());
+                self.apps.push((
+                    0,
+                    format!("{} · Chưa chạy", image.rsplit('\\').next().unwrap_or(image)),
+                ));
             }
         }
         choices(
@@ -1090,15 +1617,48 @@ impl State {
             APP,
             "Chọn ứng dụng",
             &self.apps.iter().map(|v| v.1.clone()).collect::<Vec<_>>(),
-            self.apps
+            self.app_images
                 .iter()
-                .position(|v| v.0 == self.config.return_process_id),
+                .position(|v| self.config.return_apps.first() == Some(v)),
+        );
+        unsafe {
+            let list = control(self.hwnd, APP_MULTI);
+            SendMessageW(list, LB_RESETCONTENT, WPARAM(0), LPARAM(0));
+            for (i, ((_, label), image)) in self.apps.iter().zip(&self.app_images).enumerate() {
+                SendMessageW(
+                    list,
+                    LB_ADDSTRING,
+                    WPARAM(0),
+                    LPARAM(wide(label).as_ptr() as isize),
+                );
+                if self.config.return_apps.contains(image) {
+                    SendMessageW(list, LB_SETSEL, WPARAM(1), LPARAM(i as isize));
+                }
+            }
+        }
+        self.obs_sources = obs::sources();
+        choices(
+            self.hwnd,
+            OBS_SOURCE,
+            "Tự chọn khi OBS chỉ có một nguồn capture",
+            &self.obs_sources,
+            self.obs_sources
+                .iter()
+                .position(|v| *v == self.config.obs_source),
         );
         self.source_windows();
         self.layout();
         Ok(())
     }
     fn read(&mut self) -> Result<(), String> {
+        let previous = self.config.clone();
+        if let Err(error) = self.read_inner() {
+            self.config = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+    fn read_inner(&mut self) -> Result<(), String> {
         self.config.source_display = if self.config.capture_mode == CaptureMode::Display {
             picked(self.hwnd, DISPLAY)
                 .and_then(|i| self.displays.get(i))
@@ -1113,18 +1673,52 @@ impl State {
             .and_then(|i| self.displays.get(i))
             .map(|v| v.name.clone())
             .unwrap_or_default();
-        self.config.hdmi_device = picked(self.hwnd, HDMI)
-            .and_then(|i| self.devices.get(i))
-            .map(|v| v.id.clone())
-            .unwrap_or_default();
-        self.config.listening_device = picked(self.hwnd, LISTEN)
-            .and_then(|i| self.devices.get(i))
-            .map(|v| v.id.clone())
-            .unwrap_or_default();
-        self.config.return_process_id = picked(self.hwnd, APP)
-            .and_then(|i| self.apps.get(i))
-            .map(|v| v.0)
-            .unwrap_or(0);
+        if let Some(device) = picked(self.hwnd, HDMI).and_then(|i| self.devices.get(i)) {
+            self.config.hdmi_device = device.id.clone();
+        }
+        if let Some(device) = picked(self.hwnd, LISTEN).and_then(|i| self.devices.get(i)) {
+            self.config.listening_device = device.id.clone();
+        }
+
+        if self.config.capture_mode == CaptureMode::Display {
+            if let Some(display) = picked(self.hwnd, DISPLAY).and_then(|i| self.displays.get(i)) {
+                self.config.source_monitor_id = display.stable_id.clone();
+            }
+        } else if !self.config.source_display.is_empty() {
+            self.config.source_window = self.window_identity(&self.config.source_display);
+        }
+        if let Some(display) = picked(self.hwnd, TARGET).and_then(|i| self.displays.get(i)) {
+            self.config.target_monitor_id = display.stable_id.clone();
+        }
+        match self.config.audio_source {
+            AudioSource::Single => {
+                if let Some(i) = picked(self.hwnd, APP) {
+                    self.config.return_process_id = self.apps.get(i).map(|v| v.0).unwrap_or(0);
+                    self.config.return_apps = self.app_images.get(i).cloned().into_iter().collect();
+                }
+            }
+            AudioSource::Multiple => {
+                self.config.return_apps = self
+                    .app_images
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| unsafe {
+                        SendMessageW(
+                            control(self.hwnd, APP_MULTI),
+                            LB_GETSEL,
+                            WPARAM(*i),
+                            LPARAM(0),
+                        )
+                        .0 > 0
+                    })
+                    .map(|(_, image)| image.clone())
+                    .collect();
+                self.config.return_process_id = 0;
+            }
+            AudioSource::System => {
+                self.config.return_process_id = 0;
+            }
+        }
         self.config.fps = match index(self.hwnd, FPS) {
             Some(0) => 30,
             Some(2) => 120,
@@ -1133,6 +1727,7 @@ impl State {
         self.config.layout = match index(self.hwnd, LAYOUT) {
             Some(1) => "stretch",
             Some(2) => "top_strip",
+            Some(3) => "crop_region",
             _ => "fit",
         }
         .into();
@@ -1147,28 +1742,85 @@ impl State {
         self.config.start_with_windows = checked(self.hwnd, STARTUP);
         self.config.start_hidden = checked(self.hwnd, HIDDEN);
         self.config.close_to_tray = index(self.hwnd, CLOSE) == Some(0);
+        self.config.resume_on_launch = checked(self.hwnd, RESTORE);
+        self.config.exclude_obs = checked(self.hwnd, EXCLUDE_OBS);
+        self.config.obs_source = picked(self.hwnd, OBS_SOURCE)
+            .and_then(|i| self.obs_sources.get(i))
+            .cloned()
+            .unwrap_or_default();
+        self.config.obs_fullscreen = checked(self.hwnd, OBS_FULLSCREEN);
+        self.config.image.show_cursor = checked(self.hwnd, CURSOR);
+        self.config.obs_quality = match index(self.hwnd, OBS_QUALITY) {
+            Some(1) => "720p30",
+            Some(2) => "1080p30",
+            Some(3) => "1080p60",
+            _ => "keep",
+        }
+        .into();
+        self.config.obs_buffering = match index(self.hwnd, OBS_BUFFERING) {
+            Some(1) => "auto",
+            Some(2) => "off",
+            Some(3) => "on",
+            _ => "keep",
+        }
+        .into();
+        let number = |id| {
+            text(self.hwnd, id)
+                .trim()
+                .replace(',', ".")
+                .parse::<f32>()
+                .map_err(|_| "Thông số đang nhập chưa phải số hợp lệ.".to_string())
+        };
+        self.config.paper_white = number(PAPER)?;
+        self.config.source_peak = number(PEAK)?;
+        self.config.image.preset = match index(self.hwnd, PRESET) {
+            Some(0) => "economy",
+            Some(1) => "balanced",
+            Some(2) => "quality",
+            _ => "custom",
+        }
+        .into();
+        self.config.image.source_color = match index(self.hwnd, SOURCE_COLOR) {
+            Some(1) => "sdr",
+            Some(2) => "hdr",
+            _ => "auto",
+        }
+        .into();
+        self.config.image.operator = match index(self.hwnd, OPERATOR) {
+            Some(1) => "reinhard",
+            Some(2) => "hable",
+            Some(3) => "aces",
+            _ => "luminance",
+        }
+        .into();
+        self.config.image.filter = match index(self.hwnd, FILTER) {
+            Some(0) => "point",
+            Some(2) => "sharp",
+            _ => "linear",
+        }
+        .into();
+        self.config.image.bit_depth = if index(self.hwnd, DEPTH) == Some(1) {
+            10
+        } else {
+            8
+        };
+        self.config.image.tonemap = checked(self.hwnd, TONEMAP);
+        self.config.image.vsync = checked(self.hwnd, VSYNC);
+        self.config.image.exposure = number(EXPOSURE)?;
+        self.config.image.saturation = number(SATURATION)?;
+        self.config.image.contrast = number(CONTRAST)?;
+        self.config.image.gamma = number(GAMMA)?;
+        self.config.image.sharpness = number(SHARPNESS)?;
+        self.config.image.crop = [
+            number(CROP_X)? / 100.0,
+            number(CROP_Y)? / 100.0,
+            number(CROP_W)? / 100.0,
+            number(CROP_H)? / 100.0,
+        ];
         self.config.validate()
     }
-    fn save(&mut self) -> Result<(), String> {
-        self.read()?;
-        let previous = startup::command()?;
-        startup::apply(self.config.start_with_windows, &self.path)?;
-        if let Err(error) = self.config.save(&self.path) {
-            if let Err(rollback) = startup::restore(previous.as_deref()) {
-                return Err(format!("{error}\n{rollback}"));
-            }
-            return Err(error);
-        }
-        self.note = "Đã lưu cài đặt".into();
-        self.error = None;
-        Ok(())
-    }
     fn set_page(&mut self, page: Page) {
-        self.page = if page == Page::Video && self.config.role == Role::Secondary {
-            Page::Audio
-        } else {
-            page
-        };
+        self.page = page;
         self.scroll = 0;
         self.layout();
         unsafe {
@@ -1190,6 +1842,7 @@ impl State {
                 Role::Gaming
             };
             self.set_page(self.page);
+            self.schedule_save();
             return Ok(());
         }
         if id == MODE && notification == CBN_SELCHANGE {
@@ -1199,15 +1852,108 @@ impl State {
                 _ => CaptureMode::Display,
             };
             self.config.source_display.clear();
+            self.config.source_monitor_id.clear();
+            self.config.source_window = config::WindowIdentity::default();
             self.source_windows();
             self.layout();
+            self.schedule_save();
+            return Ok(());
+        }
+        if id == AUDIO_MODE && notification == CBN_SELCHANGE {
+            self.config.audio_source = match index(self.hwnd, AUDIO_MODE) {
+                Some(1) => AudioSource::Multiple,
+                Some(2) => AudioSource::System,
+                _ => AudioSource::Single,
+            };
+            self.schedule_save();
+            self.layout();
+            return Ok(());
+        }
+        if id == PRESET && notification == CBN_SELCHANGE {
+            let preset = index(self.hwnd, PRESET).unwrap_or(3);
+            if preset < 3 {
+                self.config.fps = if preset == 0 { 30 } else { 60 };
+                self.config.image.preset = ["economy", "balanced", "quality"][preset].into();
+                self.config.image.filter = if preset == 2 { "sharp" } else { "linear" }.into();
+                self.config.image.sharpness = if preset == 2 { 0.25 } else { 0.0 };
+                self.config.image.vsync = true;
+                self.write_image_controls();
+                select(self.hwnd, FPS, if preset == 0 { 0 } else { 1 });
+            }
+            self.schedule_save();
+            return Ok(());
+        }
+        if (MODE..=CURSOR).contains(&id)
+            && !matches!(id, VIDEO | BRIDGE | NETWORK)
+            && (notification == CBN_SELCHANGE
+                || notification == EN_CHANGE
+                || notification == BN_CLICKED)
+        {
+            if matches!(
+                id,
+                FPS | LAYOUT
+                    | SOURCE_COLOR
+                    | TONEMAP
+                    | OPERATOR
+                    | PAPER
+                    | PEAK
+                    | EXPOSURE
+                    | SATURATION
+                    | CONTRAST
+                    | GAMMA
+                    | FILTER
+                    | SHARPNESS
+                    | DEPTH
+                    | VSYNC
+                    | CROP_X
+                    | CROP_Y
+                    | CROP_W
+                    | CROP_H
+            ) {
+                select(self.hwnd, PRESET, 3);
+            }
+            if matches!(id, DISPLAY | WINDOW) && picked(self.hwnd, id).is_none() {
+                self.config.source_monitor_id.clear();
+                self.config.source_window = config::WindowIdentity::default();
+            }
+            if id == TARGET && picked(self.hwnd, TARGET).is_none() {
+                self.config.target_monitor_id.clear();
+            }
+            if id == HDMI && picked(self.hwnd, HDMI).is_none() {
+                self.config.hdmi_device.clear();
+            }
+            if id == LISTEN && picked(self.hwnd, LISTEN).is_none() {
+                self.config.listening_device.clear();
+            }
+            if id == APP && picked(self.hwnd, APP).is_none() {
+                self.config.return_apps.clear();
+                self.config.return_process_id = 0;
+            }
+            self.schedule_save();
             return Ok(());
         }
         if notification != BN_CLICKED {
             return Ok(());
         }
         match id {
-            SAVE => return self.save(),
+            PREVIEW => {
+                if self.preview.take().is_some() {
+                    self.note = "Đã dừng xem trước".into();
+                    return Ok(());
+                }
+                if self.obs_task.is_none() {
+                    self.read()?;
+                    self.schedule_save();
+                    let source = self.config.obs_source.clone();
+                    let quality = self.config.obs_quality.clone();
+                    let buffering = self.config.obs_buffering.clone();
+                    self.obs_task = Some(std::thread::spawn(move || {
+                        obs::preview(&source, false, &quality, &buffering, true)
+                    }));
+                    self.note = "Đang mở OBS…".into();
+                }
+                return Ok(());
+            }
             HIDE => return self.hide(),
             MENU_SHOW => {
                 self.show();
@@ -1241,6 +1987,12 @@ impl State {
         };
         if let Some(job) = active {
             job.request_stop();
+            match id {
+                VIDEO => self.config.video_enabled = false,
+                BRIDGE => self.config.bridge_enabled = false,
+                _ => self.config.network_enabled = false,
+            }
+            self.schedule_save();
             return Ok(());
         }
         self.read()?;
@@ -1257,6 +2009,22 @@ impl State {
             NETWORK => self.network = Some(Job::network(&self.config)?),
             _ => {}
         }
+        match id {
+            VIDEO => {
+                self.config.video_enabled = true;
+                self.restore_attempted[0] = true;
+            }
+            BRIDGE => {
+                self.config.bridge_enabled = true;
+                self.restore_attempted[1] = true;
+            }
+            NETWORK => {
+                self.config.network_enabled = true;
+                self.restore_attempted[2] = true;
+            }
+            _ => {}
+        }
+        self.schedule_save();
         Ok(())
     }
     fn update_gains(&self) {
@@ -1294,7 +2062,11 @@ impl State {
         }
         let mut top = item.bounds[1];
         if self.config.role == Role::Secondary && matches!(item.id, NETWORK | LAN_STATE) {
-            top -= 272;
+            top = if self.config.audio_source == AudioSource::Multiple {
+                320
+            } else {
+                154
+            };
         }
         let bottom = top + item.bounds[3];
         let height = self.unscale(pane.bottom);
@@ -1319,6 +2091,7 @@ impl State {
         let height = self.unscale(client.bottom);
         let pane_width = (width - 48).max(300);
         let pane_height = (height - 218).max(60);
+        let preview_height = (pane_height - 120).max(180);
         unsafe {
             let _ = MoveWindow(
                 self.pane,
@@ -1334,8 +2107,21 @@ impl State {
             .iter()
             .filter(|i| i.page.is_some() && self.visible(i))
             .map(|i| {
-                if self.config.role == Role::Secondary && matches!(i.id, NETWORK | LAN_STATE) {
-                    152
+                if self.config.role == Role::Secondary && i.page == Some(Page::Video) {
+                    if i.id == PREVIEW_HOST {
+                        96 + preview_height + 24
+                    } else if i.bounds[1] >= 500 {
+                        i.bounds[1] - 500 + 120 + preview_height + i.bounds[3] + 24
+                    } else {
+                        i.bounds[1] + i.bounds[3] + 24
+                    }
+                } else if self.config.role == Role::Secondary && matches!(i.id, NETWORK | LAN_STATE)
+                {
+                    if self.config.audio_source == AudioSource::Multiple {
+                        380
+                    } else {
+                        214
+                    }
                 } else {
                     i.bounds[1] + i.bounds[3] + 24
                 }
@@ -1371,22 +2157,18 @@ impl State {
                     TITLE => width_item = (width - 400).clamp(160, 300),
                     ROLE => x = width - 328,
                     REFRESH => x = width - 136,
-                    SAVE => {
-                        x = width - 168;
-                        y = height - 56;
-                    }
                     HIDE => {
-                        x = width - 336;
+                        x = width - 180;
                         y = height - 56;
                     }
                     ERROR_DETAILS => {
-                        x = width - 440;
+                        x = width - 284;
                         y = height - 56;
                     }
                     STATUS => {
                         y = height - 55;
                         width_item =
-                            (width - if self.error.is_some() { 488 } else { 384 }).max(120);
+                            (width - if self.error.is_some() { 332 } else { 228 }).max(120);
                     }
                     id if (TAB_FIRST..TAB_FIRST + 4).contains(&id) => {
                         width_item = (width - 48 - 24) / 4;
@@ -1395,6 +2177,13 @@ impl State {
                     _ => {}
                 }
             } else {
+                if self.config.role == Role::Secondary && item.page == Some(Page::Video) {
+                    if item.id == PREVIEW_HOST {
+                        height_item = preview_height;
+                    } else if y >= 500 {
+                        y = y - 500 + 120 + preview_height;
+                    }
+                }
                 if item.stretch {
                     width_item = (width_item + inner - 812).max(90);
                 }
@@ -1402,16 +2191,43 @@ impl State {
                     x = inner - 60;
                 }
                 if self.config.role == Role::Secondary && matches!(item.id, NETWORK | LAN_STATE) {
-                    y -= 272;
+                    y = if self.config.audio_source == AudioSource::Multiple {
+                        320
+                    } else {
+                        154
+                    } + if item.id == LAN_STATE { 8 } else { 0 };
                 }
                 y -= self.scroll;
-                if matches!(item.id, FPS | JITTER) {
+                if matches!(
+                    item.id,
+                    FPS | JITTER
+                        | PAPER
+                        | PEAK
+                        | EXPOSURE
+                        | SATURATION
+                        | CONTRAST
+                        | GAMMA
+                        | SHARPNESS
+                        | CROP_X
+                        | CROP_Y
+                        | CROP_W
+                        | CROP_H
+                ) {
                     width_item = 160;
                 }
             }
             if matches!(
                 item.id,
-                ROLE | MODE
+                ROLE | PRESET
+                    | SOURCE_COLOR
+                    | OPERATOR
+                    | FILTER
+                    | DEPTH
+                    | AUDIO_MODE
+                    | OBS_SOURCE
+                    | OBS_QUALITY
+                    | OBS_BUFFERING
+                    | MODE
                     | DISPLAY
                     | WINDOW
                     | TARGET
@@ -1449,11 +2265,23 @@ impl State {
             }
         }
         self.update_controls();
+        if let Some(preview) = &self.preview {
+            preview.resize(control(self.hwnd, PREVIEW_HOST));
+        }
         unsafe {
             let _ = InvalidateRect(self.hwnd, None, true);
         }
     }
     fn update_controls(&self) {
+        set_text(
+            self.hwnd,
+            PREVIEW,
+            if self.preview.is_some() {
+                "Dừng xem trước"
+            } else {
+                "Mở xem trước OBS"
+            },
+        );
         for (id, job, start, stop, state) in [
             (
                 VIDEO,
@@ -1506,15 +2334,21 @@ impl State {
             (DISPLAY, self.video.is_none()),
             (WINDOW, self.video.is_none()),
             (TARGET, self.video.is_none()),
-            (FPS, self.video.is_none()),
-            (LAYOUT, self.video.is_none()),
+            (FPS, true),
+            (DEPTH, self.video.is_none()),
+            (PRESET, true),
+            (LAYOUT, true),
             (HDMI, self.bridge.is_none()),
             (LISTEN, self.bridge.is_none() && self.network.is_none()),
             (APP, self.network.is_none()),
+            (APP_MULTI, self.network.is_none()),
+            (AUDIO_MODE, self.network.is_none()),
+            (EXCLUDE_OBS, self.network.is_none()),
             (BIND, self.network.is_none()),
             (PEER, self.network.is_none()),
             (JITTER, self.network.is_none()),
-            (TAB_FIRST, self.config.role == Role::Gaming),
+            (TAB_FIRST, true),
+            (PREVIEW, self.obs_task.is_none()),
         ] {
             unsafe {
                 let _ = EnableWindow(control(self.hwnd, id), enabled && !self.closing);
@@ -1570,6 +2404,13 @@ impl State {
         }
     }
     fn stop_jobs(&mut self) {
+        self.config.video_enabled = false;
+        self.config.bridge_enabled = false;
+        self.config.network_enabled = false;
+        self.schedule_save();
+        self.cancel_jobs();
+    }
+    fn cancel_jobs(&mut self) {
         for job in [&self.video, &self.bridge, &self.network]
             .into_iter()
             .flatten()
@@ -1579,15 +2420,86 @@ impl State {
         self.note.clear();
     }
     fn quit(&mut self) {
+        if let Err(error) = self.flush_save() {
+            self.error = Some(error);
+        }
         self.closing = true;
-        self.stop_jobs();
+        self.cancel_jobs();
         self.update_controls();
     }
     fn tick(&mut self) {
+        let previous_error = self.error.is_some();
+        if self
+            .pending_save
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            if let Err(error) = self.flush_save() {
+                self.pending_save = None;
+                self.error = Some(error);
+            }
+        }
+        if self
+            .obs_task
+            .as_ref()
+            .is_some_and(|task| task.is_finished())
+        {
+            if let Some(task) = self.obs_task.take() {
+                match task.join() {
+                    Ok(Ok(result)) => {
+                        if self.closing {
+                            if let Some(raw) = result.window {
+                                unsafe {
+                                    let _ = PostMessageW(
+                                        HWND(raw as *mut _),
+                                        WM_CLOSE,
+                                        WPARAM(0),
+                                        LPARAM(0),
+                                    );
+                                }
+                            }
+                        } else if let Some(raw) = result.window {
+                            match obs::EmbeddedPreview::attach(
+                                raw,
+                                control(self.hwnd, PREVIEW_HOST),
+                            ) {
+                                Ok(preview) => {
+                                    self.preview = Some(preview);
+                                    self.note = result.note;
+                                    if self.config.obs_fullscreen {
+                                        unsafe {
+                                            let _ = ShowWindow(self.hwnd, SW_MAXIMIZE);
+                                        }
+                                    }
+                                    self.layout();
+                                }
+                                Err(error) => self.error = Some(error),
+                            }
+                        }
+                    }
+                    Ok(Err(error)) => self.error = Some(error),
+                    Err(_) => self.error = Some("Không mở được preview OBS.".into()),
+                }
+            }
+        }
+        if !self.smoke && !self.closing && self.restore_check.elapsed() >= Duration::from_secs(2) {
+            if [
+                self.config.video_enabled,
+                self.config.bridge_enabled,
+                self.config.network_enabled,
+            ]
+            .iter()
+            .enumerate()
+            .any(|(i, v)| *v && !self.restore_attempted[i])
+                && self.pending_save.is_none()
+            {
+                let _ = self.refresh();
+            }
+            self.restore_jobs();
+            self.restore_check = Instant::now();
+        }
         if unsafe { WaitForSingleObject(self.show_event, 0) } == WAIT_OBJECT_0 && !self.closing {
             self.show();
         }
-        let previous_error = self.error.is_some();
         for job in [&mut self.video, &mut self.bridge, &mut self.network] {
             if let Some(active) = job.as_mut() {
                 active.poll();
@@ -1608,6 +2520,7 @@ impl State {
             self.update_controls();
         }
         if self.closing && !self.busy() {
+            self.preview.take();
             if self.tray_added {
                 unsafe {
                     let _ = Shell_NotifyIconW(NIM_DELETE, &self.tray);
@@ -1628,6 +2541,7 @@ impl State {
                 self.set_page(Page::Settings);
             }
             1 => {
+                self.autosave_smoke()?;
                 for mode in [
                     CaptureMode::Window,
                     CaptureMode::Fullscreen,
@@ -1639,8 +2553,18 @@ impl State {
                 }
                 self.config.role = Role::Secondary;
                 self.set_page(Page::Video);
-                if self.page != Page::Audio {
-                    return Err("Trang hình ảnh chưa ẩn trên máy phụ.".into());
+                if self.page != Page::Video {
+                    return Err("Trang preview chưa hiện trên máy phụ.".into());
+                }
+                let mut preview_rect = RECT::default();
+                let mut pane_rect = RECT::default();
+                unsafe {
+                    GetWindowRect(control(self.hwnd, PREVIEW_HOST), &mut preview_rect)
+                        .map_err(|e| e.to_string())?;
+                    GetWindowRect(self.pane, &mut pane_rect).map_err(|e| e.to_string())?;
+                }
+                if preview_rect.top < pane_rect.top || preview_rect.bottom > pane_rect.bottom {
+                    return Err("Vùng xem trước bị cắt khỏi trang Hình ảnh.".into());
                 }
                 self.config.role = Role::Gaming;
                 self.set_page(Page::Video);
@@ -1680,6 +2604,44 @@ impl State {
         }
         self.smoke_step += 1;
         Ok(())
+    }
+    fn autosave_smoke(&mut self) -> Result<(), String> {
+        let path =
+            std::env::temp_dir().join(format!("naqex-ui-autosave-{}.json", std::process::id()));
+        let old_path = std::mem::replace(&mut self.path, path.clone());
+        let old_config = self.config.clone();
+        let old_saved = std::mem::take(&mut self.last_saved);
+        let old_startup = self.startup_synced;
+        let old_check = checked(self.hwnd, STARTUP);
+        check(self.hwnd, STARTUP, false);
+        self.startup_synced = false;
+        self.smoke = false;
+        let result = (|| {
+            set_text(self.hwnd, GAMMA, "1.15");
+            self.flush_save()?;
+            let saved = Config::load(&path)?;
+            if (saved.image.gamma - 1.15).abs() > 0.0001 {
+                return Err("Tự lưu gamma chưa chính xác.".into());
+            }
+            let before = std::fs::read(&path).map_err(|e| e.to_string())?;
+            set_text(self.hwnd, GAMMA, "-");
+            if self.flush_save().is_ok() {
+                return Err("Đã chấp nhận giá trị đang nhập dở.".into());
+            }
+            if std::fs::read(&path).map_err(|e| e.to_string())? != before {
+                return Err("Cấu hình hợp lệ bị ghi đè khi nhập sai.".into());
+            }
+            Ok(())
+        })();
+        self.smoke = true;
+        self.path = old_path;
+        self.config = old_config;
+        self.last_saved = old_saved;
+        self.startup_synced = old_startup;
+        check(self.hwnd, STARTUP, old_check);
+        self.write_image_controls();
+        let _ = std::fs::remove_file(path);
+        result
     }
 }
 impl Drop for State {
@@ -1761,12 +2723,12 @@ unsafe fn tray_menu(hwnd: HWND) -> usize {
     selected
 }
 fn command(id: usize, notification: u32) {
-    if notification != BN_CLICKED && notification != CBN_SELCHANGE {
+    if notification != BN_CLICKED && notification != CBN_SELCHANGE && notification != EN_CHANGE {
         return;
     }
     // Modal dialogs pump messages. Clone their data, then release STATE before opening one.
     let error = STATE.with(|slot| {
-        let mut binding = slot.borrow_mut();
+        let mut binding = slot.try_borrow_mut().ok()?;
         let state = binding.as_mut()?;
         if id == ERROR_DETAILS {
             return state.error.clone().map(|error| (state.hwnd, error));
@@ -1805,9 +2767,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         }
         WM_HSCROLL => {
             STATE.with(|s| {
-                if let Ok(slot) = s.try_borrow() {
-                    if let Some(state) = slot.as_ref() {
+                if let Ok(mut slot) = s.try_borrow_mut() {
+                    if let Some(state) = slot.as_mut() {
                         state.update_gains();
+                        state.schedule_save();
                     }
                 }
             });
@@ -2092,6 +3055,15 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         smoke,
         smoke_step: 0,
         next_label: 1000,
+        app_images: Vec::new(),
+        obs_sources: Vec::new(),
+        pending_save: None,
+        last_saved: Vec::new(),
+        startup_synced: false,
+        restore_attempted: [false; 3],
+        restore_check: Instant::now() - Duration::from_secs(3),
+        obs_task: None,
+        preview: None,
     };
     if let Err(error) = state.build() {
         unsafe {
@@ -2102,7 +3074,18 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
     if let Err(error) = state.refresh() {
         state.error = Some(error);
     }
+    state.startup_synced = state.config.start_with_windows;
+    state.last_saved = serde_json::to_vec(&state.config).map_err(|e| e.to_string())?;
     state.layout();
+    if std::env::args().any(|arg| arg == "--preview")
+        && !smoke
+        && state.config.role == Role::Secondary
+    {
+        state.set_page(Page::Video);
+        if let Err(error) = state.command(PREVIEW, BN_CLICKED) {
+            state.error = Some(error);
+        }
+    }
     let hidden = state.config.start_hidden && tray_added && !force_show && !smoke;
     STATE.with(|s| *s.borrow_mut() = Some(state));
     unsafe {
