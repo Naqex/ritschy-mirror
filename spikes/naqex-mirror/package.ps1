@@ -12,13 +12,16 @@ try {
     $destination = Join-Path $PSScriptRoot 'target\release\NaqexMirror-kit'
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
     Copy-Item -LiteralPath $executable -Destination (Join-Path $destination 'naqex-mirror.exe')
+    foreach ($file in @('Setup-InputSharing.ps1', 'INPUT_SHARING.md')) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination (Join-Path $destination $file)
+    }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\..\LICENSE') -Destination (Join-Path $destination 'LICENSE')
     $readme = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'README.md')).Replace('../../docs/', 'docs/')
     [IO.File]::WriteAllText((Join-Path $destination 'README.md'), $readme, [Text.UTF8Encoding]::new($false))
     $kitDocs = Join-Path $destination 'docs'
     New-Item -ItemType Directory -Path $kitDocs -Force | Out-Null
     foreach ($document in @('NATIVE_IMPLEMENTATION.md', 'STATUS.md', 'REWRITE_PROPOSAL.md')) {
-        $content = [IO.File]::ReadAllText((Join-Path $PSScriptRoot ('..\..\docs\' + $document))).Replace('../spikes/naqex-mirror/README.md', '../README.md')
+        $content = [IO.File]::ReadAllText((Join-Path $PSScriptRoot ('..\..\docs\' + $document))).Replace('../spikes/naqex-mirror/README.md', '../README.md').Replace('../spikes/naqex-mirror/INPUT_SHARING.md', '../INPUT_SHARING.md')
         [IO.File]::WriteAllText((Join-Path $kitDocs $document), $content, [Text.UTF8Encoding]::new($false))
     }
     $launcher = "Start-Process -FilePath (Join-Path `$PSScriptRoot 'naqex-mirror.exe') -WindowStyle Hidden`r`n"

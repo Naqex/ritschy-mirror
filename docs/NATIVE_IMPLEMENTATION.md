@@ -210,3 +210,41 @@ The0.2.0 native settings/tray smoke exited0. The packaged executable is728064
 bytes, SHA256 `E6A86DBBF21F23D04667F89896F36F1C03DED8E459333A10C46C987A461B4F0A`.
 Source packet code and UI were self-reviewed; no live laptop session or system
 settings changed. Previous encrypted executable hashes above remain historical.
+
+## Mouse/keyboard provider integration
+
+Owner requested Mouse Without Borders behavior and minimum necessary testing.
+The native UI now opens the installed Microsoft PowerToys runner with
+`--open-settings=MouseWithoutBorders`; `--input-status` only reports installation.
+No input hooks, forwarding protocol or input polling were added to the Rust
+video/audio workers. The provider owns hooks, keyboard/mouse forwarding and its
+own pairing protocol. Audio remains direct PCM UDP without a key. Closing Mirror
+does not close PowerToys. Input sharing is an external provider integration, not
+a Rust implementation or a claim of equivalent performance.
+
+The portable kit includes a per-user x64 setup script pinned to signed Microsoft
+PowerToys0.102.3101.0 (323951160-byte installer; SHA256
+`4B4C49A31E8B7E6A36647CCD3033ACB0AD56C306595A9409E59865C3C27D1CF2`).
+Fresh profiles enable only MouseWithoutBorders, relative movement and fullscreen
+edge blocking; disable startup, optional SYSTEM service, clipboard/file sharing
+and unrelated modules. Existing profiles are preserved. Vendor setup includes a
+local-subnet firewall exception; the script does not add a separate rule.
+
+Focused verification on this host: final Release build passed in11.50s; native
+settings smoke exited0; provider discovery and launch exited0; setup script AST
+parse and installed-provider detection passed. PowerToys installed successfully.
+The initial Codex-inherited runner started default modules and Settings crashed
+in Microsoft.UI.Xaml.dll (XAML parse error). Package AppData virtualization was
+confirmed against the actual desktop profile. The desktop profile was corrected
+and the runner restarted from Explorer; only MouseWithoutBorders and its helper
+remained alongside the runner/Settings. The desktop profile was checked directly:
+startup/service/clipboard/file=false, relative movement/fullscreen blocking=true.
+No Computer Use or UI automation was used. Settings process/window startup is
+observed; actual pairing/input behavior is NOT RUN because laptop SSHport22 still
+times out. See INPUT_SHARING.md for normal desktop launch instructions.
+
+Final native executable:785408bytes, SHA256
+`199EBC191740EBF903CE1012AF4283E4533C96DE5133C9D354D1072BD3A3000D`.
+No unchanged audio/video tests, clippy suite or benchmarks were rerun. Root
+AGENTS.md audit passed with0 errors/warnings (project9555/65536bytes,
+reserve55981bytes). This is not a new Phase2 hardware acceptance sign-off.

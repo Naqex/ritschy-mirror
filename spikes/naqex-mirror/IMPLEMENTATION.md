@@ -17,6 +17,13 @@ configuration changes. No Computer Use. No networking at startup without an
 explicit valid network configuration. All runtime local config/log files
 stay ignored and must never appear in commits. No user paths/IDs in reports.
 
+Owner subsequently requested mouse/keyboard sharing. `input_share.rs` only
+locates and opens the Microsoft PowerToys runner; hooks, peer connection and
+pairing are owned by Mouse Without Borders, outside the audio transport.
+`Setup-InputSharing.ps1 -Install` is the explicit per-user provider installer;
+its signed vendor setup may add its own local-subnet firewall exception. It
+seeds only new profiles and does not install the optional SYSTEM service.
+
 ## Shared audio block
 
 `crate::pcm::{PcmBlock, SAMPLE_RATE, CHANNELS, BLOCK_FRAMES, BLOCK_SAMPLES}`.

@@ -68,6 +68,14 @@ Lưu cấu hình saves locally; it never auto-starts workers. Audio defaults to 
 48 kHz, game and return volume controls are independent. No mic forwarding,
 Discord login automation, microphone denoising or echo-cancellation is added.
 
+## Chuột/phím hai máy
+
+Nút **Chuột/phím hai máy** mở Microsoft PowerToys Mouse Without Borders.
+Chạy `./Setup-InputSharing.ps1 -Install -OpenSettings` trên mỗi máy để cài và
+ghép máy. Profile mới chỉ bật module này, chặn chuyển ở fullscreen và bật
+relative mouse cho nhiều màn. Xem [cách ghép và chuyển máy](INPUT_SHARING.md).
+Provider chạy độc lập với Mirror/audio; chưa nghiệm thu độ trễ hai máy.
+
 ## Diagnostics
 
 ```powershell

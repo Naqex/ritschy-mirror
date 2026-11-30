@@ -1,5 +1,6 @@
 mod audio;
 mod config;
+mod input_share;
 mod pcm;
 mod supervisor;
 mod transport;
@@ -33,12 +34,21 @@ fn execute() -> Result<(), String> {
           No arguments: open settings (does not auto-start capture/audio).\n\
           --inventory: list active displays and playback devices; no private IDs.\n\
           --ui-smoke: create settings and exit without starting workers.\n\
+          --input-status: report PowerToys installation, not peer connectivity.\n\
+          --input-settings: open Mouse Without Borders pairing/settings.\n\
           --config FILE: use explicit local JSON config.\n\
           --run video|bridge|network|process-capture|endpoint-capture --seconds N: bounded diagnostic run (1..3600).\n\
           --list-windows: list window titles/PIDs for local configuration.\n\
           --write-default FILE: create local config only if absent.\n\
           No drivers, firewall rules or global settings are modified.");
         return Ok(());
+    }
+    if args.iter().any(|arg| arg == "--input-status") {
+        println!("{}", input_share::status());
+        return Ok(());
+    }
+    if args.iter().any(|arg| arg == "--input-settings") {
+        return input_share::open_settings();
     }
     if args.iter().any(|arg| arg == "--inventory") {
         println!("DISPLAY INVENTORY (identities must be selected explicitly)");

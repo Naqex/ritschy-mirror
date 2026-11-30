@@ -1,6 +1,7 @@
 use crate::{
     audio,
     config::{self, Config, Role},
+    input_share,
     supervisor::Job,
     video,
 };
@@ -29,6 +30,7 @@ const NETWORK: usize = 203;
 const SAVE: usize = 204;
 const REFRESH: usize = 206;
 const HIDE: usize = 207;
+const INPUT: usize = 208;
 const STATUS: usize = 301;
 const TRAY: u32 = WM_APP + 10;
 
@@ -275,6 +277,11 @@ impl State {
     }
 
     fn command(&mut self, id: usize) -> Result<(), String> {
+        if id == INPUT {
+            input_share::open_settings()?;
+            self.note = "Ghép hai máy trong Mouse Without Borders. Chuột/phím chạy độc lập với audio và mirror.".into();
+            return Ok(());
+        }
         if id == HIDE {
             if self.tray {
                 unsafe {
@@ -562,7 +569,7 @@ pub fn run(path: PathBuf, smoke: bool) -> Result<(), String> {
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             930,
-            685,
+            735,
             None,
             None,
             HINSTANCE(instance.0),
@@ -618,19 +625,20 @@ pub fn run(path: PathBuf, smoke: bool) -> Result<(), String> {
         button(hwnd, NETWORK, "Bật audio LAN", 150, 418, 180)?;
         button(hwnd, SAVE, "Lưu cấu hình", 350, 418, 180)?;
         button(hwnd, HIDE, "Thu xuống tray", 550, 418, 180)?;
+        button(hwnd, INPUT, "Chuột/phím hai máy", 150, 460, 230)?;
         add(
             hwnd,
             "STATIC",
             "Chưa chạy.",
             STATUS,
             WINDOW_STYLE(0),
-            [22, 468, 850, 108],
+            [22, 508, 850, 108],
         )?;
         label(
             hwnd,
             "Naqex Mirror · Dựa trên RitschyMirror © 2026 RitschyRigz · MIT",
             22,
-            598,
+            648,
             850,
         )?;
         Ok::<(), String>(())

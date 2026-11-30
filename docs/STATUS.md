@@ -8,6 +8,12 @@ Latest owner override: remove LAN encryption/authentication/pairing. Version0.2.
 now uses direct UDP PCM protocolv2, no key or handshake. Both machines must update.
 Current checks and codec comparison are in the direct-LAN section of the evidence.
 
+Owner also requested mouse/keyboard sharing and minimal testing throughout the
+repo. Root AGENTS.md now scopes verification to the smallest relevant checks.
+The native UI integrates Microsoft PowerToys Mouse Without Borders as an external
+provider; setup and pairing: [input sharing](../spikes/naqex-mirror/INPUT_SHARING.md).
+This does not establish a working two-PC connection or a measured latency win.
+
 ## Current checkpoint
 
 **Runnable native prototype implemented; hardware acceptance remains incomplete.**
@@ -25,6 +31,7 @@ Accepted routing and constraints: [design record](REWRITE_PROPOSAL.md).
 | Audio Windows | Native process capture smoke passed; default-HDMI duplicate guard exercised; full bridge listening pending |
 | Audio LAN | Direct PCM UDP, no pairing; packet/order/stall/restart/localhost tests passed; laptop deployment pending |
 | Native UI | Settings/tray lifecycle smoke passed; visual/keyboard/DPI acceptance pending |
+| Mouse/keyboard | PowerToys provider launcher and per-user setup; laptop pairing and two-PC control pending |
 | Independent review | Initial native revision reviewed; later direct-LAN change has local tests/self-review, not a new independent sign-off |
 | Packaging | Portable prototype under ignored `spikes/naqex-mirror/target/release/NaqexMirror-kit`; no installer/release |
 
@@ -47,9 +54,9 @@ on these results alone. Upstream runtime, license, history and docs are preserve
 ## Immediate continuation
 
 1. Restore laptop OpenSSH access: port22 times out despite laptop online. Owner's
-   laptop screenshot shows `Get-Service sshd` cannot find the service. Check the
-   Windows OpenSSH.Server capability before deciding whether installation or
-   service registration is needed. No remote settings were changed. Owner
+   laptop screenshots show OpenSSH.Server installed and sshd.exe present but no
+   sshd service registered. Repair service registration locally on laptop before
+   retrying existing SSH aliases. Latest CLI connection still timed out. No remote settings were changed. Owner
    requested SSH, not Computer Use; a new service/network rule needs explicit scope.
 2. Confirm OBS uses USB3 digital audio, not Microphone Array. Listening/recording
    recognizable HDMI content is still pending.
