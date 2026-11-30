@@ -7,6 +7,8 @@ MIT. The repository's original license and attribution remain applicable.
 
 Version 0.4.0 adds automatic saving/restoration, image controls, multi-app/system
 return audio and an embedded OBS capture preview.
+Version 0.4.1 routes wheel input over closed fields to page scrolling, repaints
+after moving controls and avoids resizing the OBS projector when only scrolling.
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
 but a saved 0.4.0 config should not be reopened using an older executable.

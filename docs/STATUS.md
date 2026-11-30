@@ -4,10 +4,14 @@ Updated: 2026-12-01. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN and the existing shared
 capture-card/Dell passthrough. Four GPU outputs are occupied. No Computer Use.
 
-The current native version is0.4.0 with automatic saving/restoration, image controls,
+The current native version is0.4.1 with automatic saving/restoration, image controls,
 multi-app/system audio and embedded OBS preview, alongside Windows startup,
 hidden startup and close-to-tray preferences. It retains the owner-requested direct
 UDP PCM protocolv2 from0.2.0, without an audio key or handshake.
+The0.4.1 update prevents wheel input from changing closed field values, refreshes
+the complete child tree after layout and skips unchanged OBS preview sizes.
+Scrollbar dragging batches child movement without recalculating layout/range;
+the owner confirmed the white flashes are gone.
 Current checks and codec comparison are in the direct-LAN section of the evidence.
 
 Owner also requested mouse/keyboard sharing and minimal testing throughout the

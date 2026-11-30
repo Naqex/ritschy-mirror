@@ -507,6 +507,23 @@ impl State {
         }
         .map_err(|e| format!("Không tạo được giao diện: {e}"))?;
         unsafe {
+            if id != APP_MULTI && id != PREVIEW_HOST {
+                let combo = class
+                    .to_string()
+                    .unwrap_or_default()
+                    .eq_ignore_ascii_case("COMBOBOX");
+                if !SetWindowSubclass(
+                    hwnd,
+                    Some(wheel_control),
+                    usize::from(combo),
+                    self.hwnd.0 as usize,
+                )
+                .as_bool()
+                {
+                    let _ = DestroyWindow(hwnd);
+                    return Err("Không thiết lập được cuộn trang cho ô điều khiển.".into());
+                }
+            }
             let _ = SetWindowTheme(hwnd, w!("Explorer"), None);
         }
         self.items.push(Item {
@@ -2247,7 +2264,7 @@ impl State {
                     self.scale(y),
                     self.scale(width_item),
                     self.scale(height_item),
-                    true,
+                    false,
                 );
                 let _ = ShowWindow(item.hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
                 if (TAB_FIRST..TAB_FIRST + 4).contains(&item.id) {
@@ -2269,7 +2286,93 @@ impl State {
             preview.resize(control(self.hwnd, PREVIEW_HOST));
         }
         unsafe {
-            let _ = InvalidateRect(self.hwnd, None, true);
+            let _ = RedrawWindow(
+                self.hwnd,
+                None,
+                None,
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+            );
+        }
+    }
+    fn scroll_message(&mut self, message: u32, wp: WPARAM) {
+        let mut info = SCROLLINFO {
+            cbSize: size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_ALL,
+            ..Default::default()
+        };
+        if unsafe { GetScrollInfo(self.pane, SB_VERT, &mut info) }.is_err() {
+            return;
+        }
+        let previous = self.scroll;
+        let maximum = (info.nMax - info.nMin + 1 - info.nPage as i32).max(0);
+        if message == WM_MOUSEWHEEL {
+            self.scroll -= ((wp.0 >> 16) as u16 as i16 as i32) * 48 / 120;
+        } else {
+            match (wp.0 & 0xffff) as i32 {
+                n if n == SB_LINEUP.0 => self.scroll -= 24,
+                n if n == SB_LINEDOWN.0 => self.scroll += 24,
+                n if n == SB_PAGEUP.0 => self.scroll -= 160,
+                n if n == SB_PAGEDOWN.0 => self.scroll += 160,
+                n if n == SB_TOP.0 => self.scroll = 0,
+                n if n == SB_BOTTOM.0 => self.scroll = maximum,
+                n if n == SB_THUMBTRACK.0 || n == SB_THUMBPOSITION.0 => {
+                    self.scroll = info.nTrackPos;
+                }
+                _ => {}
+            }
+        }
+        self.scroll = self.scroll.clamp(0, maximum);
+        let dy = self.scale(previous) - self.scale(self.scroll);
+        if dy == 0 {
+            return;
+        }
+        // Keep range/page and preview dimensions stable during the scrollbar's modal drag.
+        info.fMask = SIF_POS;
+        info.nPos = self.scroll;
+        unsafe {
+            SetScrollInfo(self.pane, SB_VERT, &info, true);
+        }
+        let result = (|| -> windows::core::Result<()> {
+            let mut positions = unsafe { BeginDeferWindowPos(self.items.len() as i32) }?;
+            for item in self
+                .items
+                .iter()
+                .filter(|item| item.page.is_some() && self.visible(item))
+            {
+                unsafe {
+                    let mut rect = RECT::default();
+                    GetWindowRect(item.hwnd, &mut rect)?;
+                    let mut point = POINT {
+                        x: rect.left,
+                        y: rect.top,
+                    };
+                    let _ = ScreenToClient(self.pane, &mut point);
+                    positions = DeferWindowPos(
+                        positions,
+                        item.hwnd,
+                        None,
+                        point.x,
+                        point.y + dy,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW,
+                    )?;
+                }
+            }
+            unsafe { EndDeferWindowPos(positions) }
+        })();
+        if let Err(error) = result {
+            self.error = Some(format!("Không cập nhật được trang khi cuộn: {error}"));
+            self.layout();
+            return;
+        }
+        unsafe {
+            let _ = RedrawWindow(
+                self.pane,
+                None,
+                None,
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+            );
         }
     }
     fn update_controls(&self) {
@@ -2577,6 +2680,7 @@ impl State {
                 self.dpi = original;
                 self.make_fonts();
                 self.layout();
+                self.wheel_smoke()?;
             }
             2 => {
                 self.config.close_to_tray = true;
@@ -2643,6 +2747,72 @@ impl State {
         let _ = std::fs::remove_file(path);
         result
     }
+    fn wheel_smoke(&mut self) -> Result<(), String> {
+        self.set_page(Page::Video);
+        let fps = index(self.hwnd, FPS);
+        let gamma = text(self.hwnd, GAMMA);
+        let volume = gain(self.hwnd, GAME_GAIN);
+        let mut original = RECT::default();
+        unsafe {
+            GetWindowRect(control(self.hwnd, FPS), &mut original).map_err(|e| e.to_string())?;
+        }
+        let wheel = WPARAM(((-120i16) as u16 as usize) << 16);
+        unsafe {
+            let _ = SetFocus(control(self.hwnd, FPS));
+            for id in [FPS, GAMMA, GAME_GAIN] {
+                SendMessageW(control(self.hwnd, id), WM_MOUSEWHEEL, wheel, LPARAM(0));
+            }
+            let mut message = MSG::default();
+            while PeekMessageW(
+                &mut message,
+                self.hwnd,
+                WM_MOUSEWHEEL,
+                WM_MOUSEWHEEL,
+                PM_REMOVE,
+            )
+            .as_bool()
+            {
+                self.scroll_message(message.message, message.wParam);
+            }
+        }
+        if self.scroll == 0
+            || index(self.hwnd, FPS) != fps
+            || text(self.hwnd, GAMMA) != gamma
+            || gain(self.hwnd, GAME_GAIN) != volume
+        {
+            return Err("Bánh xe chưa cuộn trang hoặc đã đổi giá trị ô điều khiển.".into());
+        }
+        let mut position = RECT::default();
+        unsafe {
+            GetWindowRect(control(self.hwnd, FPS), &mut position).map_err(|e| e.to_string())?;
+        }
+        if original.top - position.top != self.scale(self.scroll) {
+            return Err("Vị trí nội dung chưa khớp với thanh cuộn.".into());
+        }
+        self.scroll_message(WM_VSCROLL, WPARAM(SB_BOTTOM.0 as usize));
+        let mut bottom = SCROLLINFO {
+            cbSize: size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_ALL,
+            ..Default::default()
+        };
+        unsafe {
+            GetScrollInfo(self.pane, SB_VERT, &mut bottom).map_err(|e| e.to_string())?;
+        }
+        if bottom.nPos != (bottom.nMax + 1 - bottom.nPage as i32).max(0) {
+            return Err("Thanh cuộn chưa xuống hết trang.".into());
+        }
+        self.scroll_message(WM_VSCROLL, WPARAM(SB_TOP.0 as usize));
+        unsafe {
+            GetWindowRect(control(self.hwnd, FPS), &mut position).map_err(|e| e.to_string())?;
+        }
+        if position != original || self.scroll != 0 {
+            return Err("Nội dung bị lệch sau khi cuộn về đầu trang.".into());
+        }
+        self.set_page(Page::Video);
+        println!("UI wheel: page scrolled; combo, edit and gain unchanged.");
+        println!("UI scroll: content positions match; bottom/top restore without drift.");
+        Ok(())
+    }
 }
 impl Drop for State {
     fn drop(&mut self) {
@@ -2677,6 +2847,27 @@ unsafe fn background(message: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         return Some(LRESULT(GetStockObject(WHITE_BRUSH).0 as isize));
     }
     None
+}
+unsafe extern "system" fn wheel_control(
+    hwnd: HWND,
+    message: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    kind: usize,
+    root: usize,
+) -> LRESULT {
+    if message == WM_MOUSEWHEEL {
+        // An explicitly opened menu may scroll; a closed field must not change values.
+        if kind == 1 && SendMessageW(hwnd, CB_GETDROPPEDSTATE, WPARAM(0), LPARAM(0)).0 != 0 {
+            return DefSubclassProc(hwnd, message, wp, lp);
+        }
+        let _ = PostMessageW(HWND(root as *mut _), WM_MOUSEWHEEL, wp, lp);
+        return LRESULT(0);
+    }
+    if message == WM_NCDESTROY {
+        let _ = RemoveWindowSubclass(hwnd, Some(wheel_control), kind);
+    }
+    DefSubclassProc(hwnd, message, wp, lp)
 }
 unsafe extern "system" fn pane_procedure(
     hwnd: HWND,
@@ -2778,29 +2969,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         }
         WM_VSCROLL | WM_MOUSEWHEEL => {
             STATE.with(|s| {
-                if let Some(state) = s.borrow_mut().as_mut() {
-                    if message == WM_MOUSEWHEEL {
-                        state.scroll -= ((wp.0 >> 16) as u16 as i16 as i32) * 48 / 120;
-                    } else {
-                        match (wp.0 & 0xffff) as i32 {
-                            n if n == SB_LINEUP.0 => state.scroll -= 24,
-                            n if n == SB_LINEDOWN.0 => state.scroll += 24,
-                            n if n == SB_PAGEUP.0 => state.scroll -= 160,
-                            n if n == SB_PAGEDOWN.0 => state.scroll += 160,
-                            n if n == SB_THUMBTRACK.0 || n == SB_THUMBPOSITION.0 => {
-                                let mut info = SCROLLINFO {
-                                    cbSize: size_of::<SCROLLINFO>() as u32,
-                                    fMask: SIF_TRACKPOS,
-                                    ..Default::default()
-                                };
-                                if GetScrollInfo(state.pane, SB_VERT, &mut info).is_ok() {
-                                    state.scroll = info.nTrackPos;
-                                }
-                            }
-                            _ => {}
-                        }
+                if let Ok(mut slot) = s.try_borrow_mut() {
+                    if let Some(state) = slot.as_mut() {
+                        state.scroll_message(message, wp);
                     }
-                    state.layout();
+                } else {
+                    let _ = PostMessageW(hwnd, message, wp, lp);
                 }
             });
             LRESULT(0)

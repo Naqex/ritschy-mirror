@@ -85,6 +85,15 @@ impl EmbeddedPreview {
             if GetParent(window).ok() != Some(host) {
                 return Err("Preview chưa được gắn vào ứng dụng.".into());
             }
+            let _ = SetWindowPos(
+                window,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
+            );
             preview.resize(host);
             let _ = ShowWindow(window, SW_SHOWNA);
             println!(
@@ -106,6 +115,10 @@ impl EmbeddedPreview {
             }
             let mut rect = RECT::default();
             if GetClientRect(host, &mut rect).is_ok() {
+                let mut current = RECT::default();
+                if GetClientRect(self.window, &mut current).is_ok() && current == rect {
+                    return;
+                }
                 let _ = SetWindowPos(
                     self.window,
                     None,
@@ -113,7 +126,7 @@ impl EmbeddedPreview {
                     0,
                     rect.right,
                     rect.bottom,
-                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED,
+                    SWP_NOACTIVATE | SWP_NOZORDER,
                 );
             }
         }

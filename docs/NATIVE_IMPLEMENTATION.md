@@ -1,5 +1,38 @@
 # Native prototype implementation and verification
 
+## Version 0.4.1 — wheel and scroll correction
+
+The owner reported stale/flickering content during scrolling and wheel input
+changing a closed field's selection. Controls now route wheel input to the page
+before native value-changing behavior runs. Explicitly opened dropdown menus and
+the multi-app list retain their own scrolling. Forwarded wheel messages are queued
+to avoid reentering the mutable UI state from a control callback.
+
+Layout moves controls without immediate per-control repaint, then invalidates
+the complete child tree for a combined repaint, including text and empty areas.
+Dragging the scrollbar uses a separate path: retain its range/page size, update
+only its position, batch child movement with DeferWindowPos and synchronously
+repaint the pane during the native modal drag. It no longer recalculates the full
+layout for each thumb event. This addresses the remaining white flashes reported
+after the first wheel-input correction.
+Embedded OBS receives a frame-style update only when attached; scrolling no
+longer resizes its projector when the client size is unchanged.
+
+Focused regression sends wheel messages to a focused closed combo, an edit and
+a gain slider. It verifies the page scrolls while their values remain unchanged,
+positions follow the scroll offset and top/bottom movement restores the original
+geometry without drift. These checks and the existing layout/autosave/tray smoke passed on both desktops,
+exit0. Real embedded preview attachment also succeeded after the update. The
+owner confirmed dragging no longer flashes white. No Computer Use was performed.
+
+Release build19.26s, executable1112576bytes, SHA256
+`08E8BCB5E1B87FBAAD13DB389BB6EF5ED71AFAAD5D141EAC34826A8660331863`.
+Both deployed files match. The source selection was saved for Windows display3
+while retaining display4 as the capture/Dell output. A3second run of that source
+completed, exit0 (1presented frame,157idle checks on static content); this is not
+color or frame-rate acceptance. The current local video state is enabled for
+restoration. Temporary deployment tasks are removed after use.
+
 ## Version 0.4.0 — 2026-12-01
 
 This section supersedes earlier descriptions of manual saving, source reselection,
