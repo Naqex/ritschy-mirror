@@ -12,7 +12,8 @@ Owner also requested mouse/keyboard sharing and minimal testing throughout the
 repo. Root AGENTS.md now scopes verification to the smallest relevant checks.
 The native UI integrates Microsoft PowerToys Mouse Without Borders as an external
 provider; setup and pairing: [input sharing](../spikes/naqex-mirror/INPUT_SHARING.md).
-This does not establish a working two-PC connection or a measured latency win.
+Two-PC input connections are established; hands-on pointer/keyboard acceptance
+and any latency/performance comparison remain pending owner feedback.
 
 ## Current checkpoint
 
@@ -28,10 +29,10 @@ Accepted routing and constraints: [design record](REWRITE_PROPOSAL.md).
 | Baseline | Unmodified upstream Release build succeeded, hashed; game-workload comparison NOT RUN |
 | Rust build/checks | Release build, clippy with warnings denied, 26 current tests passed |
 | Video | DXGI/WGC implementation; bounded live display capture/present smoke passed; no receiver colour/performance acceptance |
-| Audio Windows | Native process capture smoke passed; default-HDMI duplicate guard exercised; full bridge listening pending |
-| Audio LAN | Direct PCM UDP, no pairing; packet/order/stall/restart/localhost tests passed; laptop deployment pending |
-| Native UI | Settings/tray lifecycle smoke passed; visual/keyboard/DPI acceptance pending |
-| Mouse/keyboard | PowerToys provider launcher and per-user setup; laptop pairing and two-PC control pending |
+| Audio Windows | USB is now console/media default; three-second HDMI bridge startup/shutdown passed; receiver HDMI listening pending |
+| Audio LAN | Same native binary deployed on laptop; selected-process speech sent over LAN and owner confirmed hearing it through gaming USB speakers |
+| Native UI | Both machines run settings in desktop session with desktop shortcuts; laptop interactive inventory/UI smoke passed; detailed DPI acceptance pending |
+| Mouse/keyboard | Existing PowerToys paired, bidirectional TCP15101 established; hands-on control/smoothness pending owner feedback |
 | Independent review | Initial native revision reviewed; later direct-LAN change has local tests/self-review, not a new independent sign-off |
 | Packaging | Portable prototype under ignored `spikes/naqex-mirror/target/release/NaqexMirror-kit`; no installer/release |
 
@@ -61,17 +62,40 @@ was obtained through authenticated LAN SSH, pinned in local known_hosts, then
 verified by a successful Tailscale SSH connection with StrictHostKeyChecking=yes.
 No SSH service, firewall or remote configuration was changed. Earlier service
 screenshots/timeouts are historical; the current SSH blocker is cleared. This
-connectivity check does not establish deployment or two-PC audio/input acceptance.
+initial connectivity check preceded the deployment trial below.
+
+## Deployment trial — 2026-12-01
+
+The portable native executable was transferred through SSH/SCP and its SHA256
+verified on laptop against the local build. Laptop location is per-user under
+`%LOCALAPPDATA%/Programs/NaqexMirrorPortable/0.2.0-199EBC19/NaqexMirror-kit`.
+Both desktops now have a Naqex Mirror shortcut with explicit local role/network/
+audio configuration. Configs, keys, logs and endpoint identities remain local.
+Neither desktop app auto-starts mirror or audio. No recurring task/service added;
+temporary interactive deployment tasks were removed after use.
+
+SSH runs outside the interactive desktop: DXGI inventory there failed with
+0x887A0022. A temporary task using the already logged-in user's Interactive token
+resolved this; desktop inventory/UI smoke passed. The normal-start launcher now
+shows settings instead of inheriting a hidden-window startup flag.
+
+The owner approved UAC for peer-scoped Private-network firewall rules. The final
+input rule uses TCP15101 (control); the initial TCP15100 rule was corrected on
+both PCs after inspecting upstream source. Clipboard/file sharing remains off.
+Audio receive uses UDP48080 on the gaming PC. Existing laptop PowerToys was
+preserved; SameSubnetOnly was disabled because its old setting rejected the peer
+despite the explicit LAN mappings. Input sockets are established in both directions.
+See the [trial evidence](NATIVE_IMPLEMENTATION.md#deployment-trial--2026-12-01).
 
 ## Immediate continuation
 
-1. Laptop SSH is available over LAN and Tailscale. Continue portable deployment
-   and Mouse Without Borders pairing through the established SSH route; do not
-   reinstall or repair the already reachable SSH service based on older screenshots.
+1. Gather the pending owner confirmation of mouse/keyboard switching and feel.
+   Apps are deployed and open; no additional installation is needed for this trial.
 2. Confirm OBS uses USB3 digital audio, not Microphone Array. Listening/recording
    recognizable HDMI content is still pending.
-3. Put gaming default playback on USB speakers before enabling the bridge; current
-   observed default Dell HDMI is deliberately rejected to prevent duplicate audio.
+3. On laptop, start/select Discord (it was not running during the trial), then
+   enable LAN audio on both apps. The speech-process trial establishes the LAN
+   path; it does not prove a live Discord call or microphone/echo behavior.
 4. Select current displays/apps per session; verify target mode (observed
    1280x720SDR, not1080p60). Complete two-PC/HDR/game/soak gates in the evidence
    document before replacing the old app.

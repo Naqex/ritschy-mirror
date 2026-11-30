@@ -20,6 +20,10 @@ clipboard hoặc truyền file. Cấu hình PowerToys có sẵn được giữ n
 Installer PowerToys có thể đăng ký exception firewall riêng giới hạn local subnet;
 script không tắt firewall hay thêm rule riêng. Gỡ qua Windows Installed apps.
 
+Mouse Without Borders dùng **TCP15101 cho điều khiển**, TCP15100 cho clipboard.
+Nếu cần rule thủ công cho profile chỉ chia sẻ chuột/phím, cho phép TCP15101 từ
+máy còn lại; giữ clipboard/file sharing tắt theo cấu hình trial.
+
 1. Bật Mouse Without Borders. PC chính chọn **New key**; trên laptop nhập key đó
    và tên PC chính rồi chọn **Connect**. Key do PowerToys quản lý tại máy, Mirror
    không lưu/copy nó. Việc bỏ mã hóa audio trước đây không thay đổi giao thức này.

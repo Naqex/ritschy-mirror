@@ -248,3 +248,56 @@ Final native executable:785408bytes, SHA256
 No unchanged audio/video tests, clippy suite or benchmarks were rerun. Root
 AGENTS.md audit passed with0 errors/warnings (project9555/65536bytes,
 reserve55981bytes). This is not a new Phase2 hardware acceptance sign-off.
+
+## Deployment trial — 2026-12-01
+
+Owner authorized trying deployment. The same785408-byte native executable and
+SHA256 `199EBC191740EBF903CE1012AF4283E4533C96DE5133C9D354D1072BD3A3000D`
+were verified after SCP transfer to the laptop. No Rust source/dependency changed,
+so no rebuild, unchanged test suite or benchmark was repeated.
+
+Direct SSH-session display inventory failed with DXGI0x887A0022. Launching through
+a temporary Task Scheduler action with the logged-in user's Interactive token
+resolved desktop access: inventory and native UI smoke exited0. The app is now
+launched in session1 on both PCs; desktop shortcuts select explicit local configs.
+Deployment actions have no recurring trigger or startup registration; completed
+tasks were removed. The portable launcher previously requested WindowStyle Hidden,
+which conflicts with its purpose of opening settings; it now requests Normal.
+An interactive-session probe confirmed a titled, responding settings window on
+laptop (WindowPresent=true). SSH-session process title queries cannot establish
+window visibility across desktops. No Computer Use was used.
+
+The laptop speech-process probe sent2009 packets. The gaming receiver overlapped
+part of that run and received1033 packets, invalid0, dropped19; played864000 frames
+over its18-second diagnostic. These counters include startup waiting/silence and
+different sender/receiver run windows; they are not a packet-loss or latency
+benchmark. **Owner confirmed hearing the spoken sentence through gaming USB
+speakers.** This establishes selected-process capture, live two-PC UDP transfer
+and playback for this trial. Discord/OBS were not running; no Discord call,
+microphone, echo or capture-card monitoring acceptance is inferred.
+
+Gaming console/media default playback was switched from Dell HDMI to USB speakers
+and verified by native inventory. Communications playback and microphone defaults
+were not changed. A subsequent three-second HDMI bridge run captured143519 frames,
+played140160 frames, underrun0, dropped0, then stopped normally. This proves startup,
+render and shutdown, not sound recorded/listened to on the capture-card receiver.
+The narrow default-playback selection used the PolicyConfig declaration from
+[EarTrumpet's primary source](https://github.com/File-New-Project/EarTrumpet/blob/master/EarTrumpet/Interop/MMDeviceAPI/IPolicyConfig.cs);
+no extra audio driver or downloaded utility was installed.
+
+Existing PowerToys versions were retained: main0.102.3101.0, laptop0.102.3001.0.
+Matching pairing key, two-machine layout and LAN name mappings were written while
+providers were stopped, preserving pre-trial backups locally and never printing
+the key. The laptop's old SameSubnetOnly=true rejected the peer; disabling that
+provider option allowed bidirectional TCP15101 Established sockets. TCP15101 is
+the message/control channel; TCP15100 is clipboard, as verified in upstream
+SocketStuff.cs. Initial manually scoped15100 firewall rules were corrected to15101.
+Gaming UAC was explicitly approved by owner; final Private-profile rules allow
+only the configured other machine and executable, plus gaming UDP48080 for audio.
+No firewall was disabled. Hands-on mouse/keyboard switching and smoothness remain
+pending owner feedback; established sockets alone do not prove those behaviors.
+
+At handoff, both settings apps are open with no mirror/audio job running. Input
+providers remain connected. No new service, recurring deployment task or auto-start
+setting was added. HDMI receiver acceptance, actual Discord routing and video
+source selection remain separate next actions, not reasons to rerun broad checks.
