@@ -248,6 +248,18 @@ own mic. Main-mic injection into secondary-PC Discord is **not resolved by the
 return playback path** and has not been approved/implemented as a virtual input.
 Keep microphone routing distinct from playback monitoring in the design.
 
+Owner's echo/noise question is prospective; they explicitly report no current
+echo/noise fault. Do not describe it as a reproduced bug. LAN playback forwarding
+does not inherently disable Discord's integrated Krisp microphone processing.
+Keep voice denoising on the microphone path; do not apply speech suppression to
+the mixed game/music return stream or stack multiple denoisers by default.
+Mix-minus prevents digital recirculation but does not remove acoustic pickup
+from loudspeakers. Cross-PC playback adds delay and separates the microphone
+from physical rendering, so Discord echo cancellation must be validated with
+the actual speaker/mic arrangement rather than promised equivalent. A headset
+provides a useful baseline; testing must cover simultaneous talk and playback.
+Reference: [Discord Krisp FAQ](https://support.discord.com/hc/en-us/articles/360040843952-Krisp-FAQ).
+
 This is a proposed audio scope extension to discuss with the owner; it does not
 authorize starting the rewrite or supersede acceptance gates. Target latency,
 Wi-Fi reliability, capture exclusion and feedback prevention remain unmeasured.
