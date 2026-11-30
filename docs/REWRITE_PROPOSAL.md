@@ -25,6 +25,16 @@ the capture path simpler than introducing D3D12 interop for this workload.
 Source display/window -> D3D11 capture texture -> GPU tone map, gamut mapping,
 scale/crop -> SDR swap chain on the capture-card output -> HDMI -> capture card.
 
+- **Owner hardware constraint:** all four display outputs are occupied. Retain
+  the existing display-4 path: GPU -> capture-card HDMI input -> HDMI loop-out ->
+  HDMI-to-VGA adapter -> Dell; USB goes to the receiving laptop. Do not assume a
+  spare GPU output or require rewiring Dell directly to another output.
+- The card's USB capture and Dell loop-out show the same input. While mirroring,
+  Dell shows the game; after stopping the mirror, it can show the extended desktop
+  again. Independent Dell content while capturing different game content is not
+  supported by this shared passthrough topology. Stopping the mirror alone is not
+  a privacy boundary: the card also sees the desktop then. A receiver-side privacy
+  scene can hide it from the stream, but does not change what the card captures.
 - Use an extended desktop output for the card, with HDR disabled on that output;
   avoid relying on Windows display cloning for independent source/target modes.
 - Retain DXGI Desktop Duplication for display capture and WGC for window capture.
@@ -129,9 +139,10 @@ acknowledges that the captured preview can lag the source. It gives no measured
 latency, detailed pixel-format/FPS matrix, or confirmed HDR/VRR behavior.
 
 Design consequence: choose **1080p60 SDR as the first validation profile**, not
-4K capture. Keep the main display connected directly to the GPU and feed a
-separate SDR GPU output to the card; the card's HDMI loop-out is optional. Do
-not rely on its loop-out preserving the main display's HDR/high refresh rate.
+4K capture. Keep the main gaming display on its existing direct GPU connection
+and the card on its existing SDR output. The owner subsequently confirmed no
+spare display output; Dell must remain on the card's HDMI loop-out as specified
+above. Do not rely on that path preserving the gaming display's HDR/high refresh.
 Prefer performing the required resize in the GPU shader before sending 1080p
 to the card, then compare color and frame pacing on the actual receiving PC.
 
