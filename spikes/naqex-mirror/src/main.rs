@@ -10,6 +10,7 @@ mod pcm;
 mod processes;
 mod startup;
 mod supervisor;
+mod timing;
 mod transport;
 mod ui;
 mod video;

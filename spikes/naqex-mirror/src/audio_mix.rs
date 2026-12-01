@@ -73,6 +73,7 @@ pub fn selected(
         return audio::capture(audio::CaptureMode::IncludeProcess(pids[0]), tx, stop, stats);
     }
     let local_stop = Arc::new(AtomicBool::new(false));
+    let timer = crate::timing::AudioTimer::new()?;
     let mut workers = Vec::new();
     let mut inputs = Vec::new();
     let result = (|| {
@@ -101,10 +102,12 @@ pub fn selected(
             }
             let now = Instant::now();
             if now < next {
-                thread::sleep((next - now).min(Duration::from_millis(5)));
+                timer.wait(next, None)?;
                 continue;
             }
-            next = now + Duration::from_millis(5);
+            // Preserve cadence across ordinary wake-up jitter; skip only whole missed blocks.
+            let skipped = (now.duration_since(next).as_millis() / 5) as u32;
+            next += Duration::from_millis(5) * (skipped.saturating_add(1));
             let mixed = sum(inputs.iter_mut().filter_map(Input::block));
             match tx.try_send(mixed) {
                 Ok(()) => {}

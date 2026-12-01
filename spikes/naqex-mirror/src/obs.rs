@@ -389,7 +389,7 @@ pub fn preview(
             Ok(client) => break client,
             Err(e) => {
                 if running || Instant::now() >= deadline {
-                    return Err(e);
+                    return Err(format!("{e} Nếu OBS đang hỏi khôi phục sau lần tắt trước, chọn Run Normally; Safe Mode không bật WebSocket."));
                 }
                 std::thread::sleep(Duration::from_millis(200));
             }

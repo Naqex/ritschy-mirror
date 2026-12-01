@@ -203,6 +203,21 @@ fn outputs(factory: &IDXGIFactory2) -> Result<Vec<Output>, String> {
 }
 
 pub fn list_displays() -> Result<Vec<DisplayInfo>, String> {
+    // Match capture-worker coordinates; DPI-unaware diagnostics otherwise report scaled dimensions.
+    struct RestoreDpi(DPI_AWARENESS_CONTEXT);
+    impl Drop for RestoreDpi {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = SetThreadDpiAwarenessContext(self.0);
+            }
+        }
+    }
+    let previous =
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    if previous.0.is_null() {
+        return Err("Không đọc được tọa độ màn hình theo pixel thực.".into());
+    }
+    let _dpi = RestoreDpi(previous);
     let factory: IDXGIFactory2 =
         unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }.map_err(message)?;
     Ok(outputs(&factory)?.into_iter().map(|x| x.info).collect())

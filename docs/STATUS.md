@@ -4,7 +4,11 @@ Updated: 2026-12-01. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN and the existing shared
 capture-card/Dell passthrough. Four GPU outputs are occupied. No Computer Use.
 
-The current native source version is0.5.1. The owner paused the experimental
+The current native source version is0.5.2. Return-audio scheduling/burst handling
+is corrected; a real two-source2007packet trial had0drops/invalid/rebuffers, and
+the owner confirmed clear USB-speaker sound. Embedded OBS preview is restored,
+and the active laptop Simple profile now uses QSV H.264 for streaming/recording.
+The owner paused the experimental
 per-monitor MWB edges after keyboard problems in the live trial. The controls
 are hidden and the worker cannot start, even from saved enabled state. Standard
 MWB is restored. It retains
@@ -37,10 +41,10 @@ Accepted routing and constraints: [design record](REWRITE_PROPOSAL.md).
 |---|---|
 | Upstream audit | `docs/UPSTREAM_AUDIT.md` integrated; findings remain static evidence |
 | Baseline | Unmodified upstream Release build succeeded, hashed; game-workload comparison NOT RUN |
-| Rust build/checks | v0.4 Release build, focused config/mixer/process/shader checks and desktop smoke; earlier suite results are historical |
-| Video | DXGI/WGC, image controls and cursor toggle; no receiver HDR colour/performance acceptance |
+| Rust build/checks | v0.5.2 Release build,10focused transport tests and desktop smoke; earlier results are historical |
+| Video | Physical inventory corrected for DPI: source3/output4 both1920x1080, HDR→SDR path; bounded live smoke passed, no HDR chart/game performance acceptance |
 | Audio Windows | USB is now console/media default; three-second HDMI bridge startup/shutdown passed; receiver HDMI listening pending |
-| Audio LAN | Same native binary deployed on laptop; selected-process speech sent over LAN and owner confirmed hearing it through gaming USB speakers |
+| Audio LAN | Same v0.5.2 binary deployed; two-source live trial received2007, drops0, invalid0, rebuffered0; owner confirmed clear USB sound |
 | Native UI | v0.4 autosave, stable selections, desired-state restoration; embedded OBS preview verified on laptop and owner confirmed normal picture; focused layout/lifecycle smoke passed on both PCs |
 | Mouse/keyboard | Existing PowerToys paired, bidirectional TCP15101 established; hands-on control/smoothness pending owner feedback |
 | Independent review | Initial native revision reviewed; later direct-LAN change has local tests/self-review, not a new independent sign-off |
@@ -118,13 +122,10 @@ See the [trial evidence](NATIVE_IMPLEMENTATION.md#deployment-trial--2026-12-01).
 
 ## Immediate continuation
 
-1. Gather the pending owner confirmation of mouse/keyboard switching and feel.
-   Apps are deployed and open; no additional installation is needed for this trial.
-2. Confirm OBS uses USB3 digital audio, not Microphone Array. Listening/recording
-   recognizable HDMI content is still pending.
-3. On laptop, start/select Discord (it was not running during the trial), then
-   enable LAN audio on both apps. The speech-process trial establishes the LAN
-   path; it does not prove a live Discord call or microphone/echo behavior.
-4. Select current displays/apps per session; verify target mode (observed
-   1280x720SDR, not1080p60). Complete two-PC/HDR/game/soak gates in the evidence
-   document before replacing the old app.
+Daily-use paths are deployed; current image/audio enabled states are preserved.
+Custom MWB edges remain paused and must not be retried without a new owner request.
+Remaining acceptance is hardware/workload-specific: HDR chart comparison, physical
+HDMI sound/A-V offset, a real Discord call and longer sync/game-load measurement.
+The short LAN listening trial and encoder-profile verification do not establish
+those gates. Dell-only software power is unavailable through the tested DDC path;
+use its physical button and verify HDMI continuity separately if needed.

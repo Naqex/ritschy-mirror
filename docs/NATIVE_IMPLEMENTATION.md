@@ -1,5 +1,75 @@
 # Native prototype implementation and verification
 
+## Version0.5.2 — audio pacing and receiver completion
+
+Scope: complete the return-audio fix and restore the receiver preview/profile.
+The paused custom MWB edges remain hidden and blocked. No input hook, shortcut or
+PowerToys configuration was changed in this iteration.
+
+Root cause: the old receiver performed one blocking socket read per iteration,
+discarded every full5ms scheduling delay, then emitted at most one block. A burst
+already waiting in the socket could therefore become stale before it was drained.
+The multi-app mixer also reset its next deadline to each actual wake time,
+accumulating ordinary scheduler delays.
+
+The receiver now uses WSAEventSelect with a nonblocking bounded drain, then emits
+all due blocks within its bounded window. A short scheduling delay up to the
+configured jitter delay (minimum20ms) drains queued sound; a longer stall still
+discards stale audio instead of building an unbounded delay. The sender and mixer
+use per-worker high-resolution waitable timers; the mixer retains its cadence.
+Receive waits wake on either the socket event or the next deadline. No global
+timer-resolution or process-priority change was made. Handles are released and
+the event detached at worker shutdown; inactive audio does not keep these timers.
+
+Focused transport checks:10passed, including a new short-scheduler-delay case,
+existing reorder/conceal/long-stall/clock-skew/stream-restart cases and localhost
+send/receive with bounded shutdown. UI/scroll/tray smoke passed on both desktops.
+The final candidate also completed a3second display3→display4 video diagnostic,
+exit0 (1presented frame/150idle checks on a mostly static source). This is API
+progress, not a game FPS or color-fixture measurement.
+
+Real two-source SAPI trial over the existing LAN/Wi-Fi path: laptop10second sender,
+PC14second receiver including startup/tail. Sender captured952798frames across
+the two sources and sent2007packets, sender drops0. Receiver accepted2007packets,
+dropped0, invalid0, rebuffered0; audio ring drops0. Whole-window counters still
+include112concealed packets and166560underrun frames, including intervals outside
+active sending; they are not claimed as a clean multi-hour signal. The owner
+confirmed hearing the sentence through PC USB speakers clearly without breaks.
+The earlier trial had2007received/273drops; the results establish the targeted
+fix in this short run, not a general latency/performance benchmark.
+
+OBS was waiting for its crash/unclean-shutdown choice. The owner selected Run
+Normally, restoring WebSocket. The embedded projector again reported verified
+parent/visibility after deployment. Connection errors now explain the recovery
+choice and that Safe Mode disables WebSocket. No automatic crash-dialog bypass
+or forced OBS restart was introduced.
+
+The active laptop OBS Simple profile was backed up locally, then its stream
+encoder changed x264→qsv via the local API after checking stream/record outputs
+were inactive and the current OBS log advertised QSV H.264. Recording was already
+qsv. API and persisted profile confirmed the stream setting. Existing1080p60,
+NV12/Rec.709/Partial and capture buffering off were retained. No recording/stream
+was started to benchmark encoder throughput. Current status snapshot reported
+renderSkippedFrames0; this is not sustained-load acceptance.
+
+Inventory correction: display enumeration now temporarily uses per-monitor-aware
+coordinates and restores its caller's DPI context. CLI previously showed scaled
+logical sizes (1536x864 and1280x720). Actual pixel inventory reports source3
+1920x1080/HDR and output4 1920x1080/SDR. The capture worker already used that DPI
+context, so this fixes reporting and selection consistency without changing modes.
+The read-only Dell power VCP D6 query failed through the current card/adapter path
+(error-1071241854); no power command was sent and no Dell-only toggle is offered.
+
+Final Release executable1147904bytes, SHA256
+`1942FBD13135C52E67A92289A815BAEF054881E9BD97A72C7EEA0D813F6D4EA4`.
+Both deployed files match. Final build reported33.58s including waiting for the
+preceding build lock. Private trial logs/configs/backups remain ignored; temporary
+deployment tasks are removed. No full suite, soak, game benchmark or HDR chart
+acceptance was added. These and physical A/V offset calibration remain open.
+
+References: [Winsock event re-arming/nonblocking behavior](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsaeventselect),
+[per-object high-resolution timers](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw).
+
 ## Version0.5.1 — pause monitor-edge experiment
 
 The online two-PC trial did not pass acceptance. SSH, MWB TCP and the coordination

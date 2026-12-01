@@ -14,6 +14,9 @@ provider. It is off by default; two-machine handoff has not been accepted yet.
 Version 0.5.1 pauses and hides that experiment after a failed live keyboard/mouse
 trial. It cannot start from saved configuration. Use standard MWB as before;
 capture, audio and preview remain available.
+Version 0.5.2 fixes burst/clock pacing in return audio using nonblocking receive
+events and per-worker timers. Display inventory now reports physical pixel sizes
+consistently with capture, including when Windows scaling is enabled.
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
 but a saved 0.5.0 config should not be reopened using an older executable. Keep
@@ -180,6 +183,9 @@ does not create a console; CLI diagnostics can attach the invoking console.
   stream; it costs more than one app. System mode uses one capture. No comparative
   CPU/latency benchmark has been run. OBS start/stop exclusion is polled each second;
   a transition can briefly return monitored sound. Prefer selected apps for calls.
+- A short real two-app LAN trial accepted2007packets without drops/invalid packets
+  or rebuffering; the owner confirmed clear sound on gaming USB speakers. This
+  does not establish multi-hour sync or general Wi-Fi latency guarantees.
 - Native settings/tray and startup smoke were checked; visual/keyboard/DPI
   acceptance has not been completed (Computer Use is prohibited in this task).
 - Real HDR colour fixtures, foreground-game performance comparison,

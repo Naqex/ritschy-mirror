@@ -2,10 +2,12 @@
 use crate::pcm::{PcmBlock, BLOCK_FRAMES, BLOCK_SAMPLES, CHANNELS, SAMPLE_RATE};
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
+use std::os::windows::io::AsRawSocket;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use windows::Win32::{Foundation::HANDLE, Networking::WinSock::*};
 
 const HEADER_LEN: usize = 32;
 const PACKET_LEN: usize = HEADER_LEN + BLOCK_SAMPLES * 2;
@@ -60,11 +62,12 @@ impl NetworkStats {
             "Chờ audio"
         };
         format!(
-            "{state} | sent {sent} received {} dropped {} invalid {} concealed {}",
+            "{state} | sent {sent} received {} dropped {} invalid {} concealed {} rebuffered {}",
             self.received.load(Ordering::Relaxed),
             self.dropped.load(Ordering::Relaxed),
             self.rejected.load(Ordering::Relaxed),
-            self.concealed.load(Ordering::Relaxed)
+            self.concealed.load(Ordering::Relaxed),
+            self.rebuffered.load(Ordering::Relaxed)
         )
     }
 }
@@ -194,6 +197,10 @@ impl Jitter {
         let Some(due) = self.due else {
             return 0;
         };
+        // Let ordinary scheduler jitter drain queued audio; only drop a genuine stall.
+        if now.saturating_duration_since(due) <= self.delay.max(Duration::from_millis(20)) {
+            return 0;
+        }
         let skipped =
             (now.saturating_duration_since(due).as_nanos() / BLOCK_TIME.as_nanos()) as u64;
         if skipped > 0 {
@@ -275,6 +282,7 @@ pub fn send_audio(
     let mut partial = PcmBlock::default();
     let mut carry: Option<PcmBlock> = None;
     let mut due = Instant::now() + BLOCK_TIME;
+    let timer = crate::timing::AudioTimer::new()?;
     while !stop.load(Ordering::Acquire) {
         let now = Instant::now();
         if now >= due {
@@ -304,7 +312,7 @@ pub fn send_audio(
             .saturating_duration_since(Instant::now())
             .min(BLOCK_TIME);
         if partial.frames == BLOCK_FRAMES {
-            std::thread::sleep(wait);
+            timer.wait(due, None)?;
             continue;
         }
         let block = if let Some(block) = carry.take() {
@@ -345,6 +353,24 @@ pub fn receive_audio(
 ) -> Result<(), String> {
     let _connection = ConnectionFlag(&stats.connected);
     let socket = socket(&config)?;
+    let timer = crate::timing::AudioTimer::new()?;
+    struct ReadEvent(WSAEVENT, SOCKET);
+    impl Drop for ReadEvent {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = WSAEventSelect(self.1, WSAEVENT(0), 0);
+                let _ = WSACloseEvent(self.0);
+            }
+        }
+    }
+    let raw = SOCKET(socket.as_raw_socket() as usize);
+    let event = ReadEvent(unsafe { WSACreateEvent() }.map_err(|e| e.to_string())?, raw);
+    if unsafe { WSAEventSelect(raw, event.0, FD_READ as i32) } != 0 {
+        return Err(format!(
+            "Không theo dõi được gói audio: {}",
+            unsafe { WSAGetLastError() }.0
+        ));
+    }
     let mut jitter = Jitter::new(config.jitter_ms);
     let mut packet = [0; PACKET_LEN + 1];
     let mut current_stream = None;
@@ -352,40 +378,46 @@ pub fn receive_audio(
     let mut retired_index = 0;
     let mut last_packet = Instant::now();
     while !stop.load(Ordering::Acquire) {
-        // One bounded wait per iteration; do not batch blocking reads and delay playout.
-        match socket.recv(&mut packet) {
-            Ok(n) => match decode_packet(&packet[..n]) {
-                Some((stream, sequence, block)) => {
-                    if retired.contains(&Some(stream)) {
-                        stats.dropped.fetch_add(1, Ordering::Relaxed);
-                        continue;
+        let mut events = WSANETWORKEVENTS::default();
+        if unsafe { WSAEnumNetworkEvents(raw, event.0, &mut events) } != 0 {
+            return Err("Không đọc được sự kiện audio UDP.".into());
+        }
+        // Nonblocking drain before playout retains frames delivered together by Wi-Fi/the scheduler.
+        for _ in 0..WINDOW {
+            match socket.recv(&mut packet) {
+                Ok(n) => match decode_packet(&packet[..n]) {
+                    Some((stream, sequence, block)) => {
+                        if retired.contains(&Some(stream)) {
+                            stats.dropped.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        }
+                        if current_stream != Some(stream) {
+                            retired[retired_index] = current_stream;
+                            retired_index = (retired_index + 1) % retired.len();
+                            current_stream = Some(stream);
+                            jitter = Jitter::new(config.jitter_ms);
+                        }
+                        last_packet = Instant::now();
+                        stats.connected.store(true, Ordering::Relaxed);
+                        if jitter.push(sequence, block, last_packet) {
+                            stats.received.fetch_add(1, Ordering::Relaxed);
+                        } else {
+                            stats.dropped.fetch_add(1, Ordering::Relaxed);
+                        }
+                        if jitter.rebuffered {
+                            stats.rebuffered.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
-                    if current_stream != Some(stream) {
-                        retired[retired_index] = current_stream;
-                        retired_index = (retired_index + 1) % retired.len();
-                        current_stream = Some(stream);
-                        jitter = Jitter::new(config.jitter_ms);
+                    None => {
+                        stats.rejected.fetch_add(1, Ordering::Relaxed);
                     }
-                    last_packet = Instant::now();
-                    stats.connected.store(true, Ordering::Relaxed);
-                    if jitter.push(sequence, block, last_packet) {
-                        stats.received.fetch_add(1, Ordering::Relaxed);
-                    } else {
-                        stats.dropped.fetch_add(1, Ordering::Relaxed);
-                    }
-                    if jitter.rebuffered {
-                        stats.rebuffered.fetch_add(1, Ordering::Relaxed);
-                    }
-                }
-                None => {
+                },
+                Err(e) if transient(&e) => break,
+                Err(e) if e.raw_os_error() == Some(10040) => {
                     stats.rejected.fetch_add(1, Ordering::Relaxed);
                 }
-            },
-            Err(e) if transient(&e) => {}
-            Err(e) if e.raw_os_error() == Some(10040) => {
-                stats.rejected.fetch_add(1, Ordering::Relaxed);
+                Err(e) => return Err(format!("Audio UDP receive failed: {e}")),
             }
-            Err(e) => return Err(format!("Audio UDP receive failed: {e}")),
         }
         if stop.load(Ordering::Acquire) {
             return Ok(());
@@ -399,18 +431,26 @@ pub fn receive_audio(
         stats
             .dropped
             .fetch_add(jitter.discard_stale(now), Ordering::Relaxed);
-        if let Some((block, missing)) = jitter.pop(now) {
-            if missing {
-                stats.concealed.fetch_add(1, Ordering::Relaxed);
-            }
-            match tx.try_send(block) {
-                Ok(()) => {}
-                Err(TrySendError::Full(_)) => {
-                    stats.dropped.fetch_add(1, Ordering::Relaxed);
+        for _ in 0..WINDOW {
+            if let Some((block, missing)) = jitter.pop(now) {
+                if missing {
+                    stats.concealed.fetch_add(1, Ordering::Relaxed);
                 }
-                Err(TrySendError::Disconnected(_)) => return Ok(()),
+                match tx.try_send(block) {
+                    Ok(()) => {}
+                    Err(TrySendError::Full(_)) => {
+                        stats.dropped.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(TrySendError::Disconnected(_)) => return Ok(()),
+                }
+            } else {
+                break;
             }
         }
+        timer.wait(
+            jitter.due.unwrap_or(now + BLOCK_TIME).min(now + BLOCK_TIME),
+            Some(HANDLE(event.0 .0 as *mut _)),
+        )?;
     }
     Ok(())
 }
@@ -492,6 +532,20 @@ mod tests {
         jitter.push(0, example(), now);
         assert_eq!(jitter.discard_stale(now + Duration::from_secs(10)), 1998);
         assert!(jitter.pop(now + Duration::from_secs(10)).unwrap().1);
+    }
+    #[test]
+    fn short_scheduler_delay_preserves_queued_frames() {
+        let now = Instant::now();
+        let mut jitter = Jitter::new(30);
+        for sequence in 0..8 {
+            assert!(jitter.push(sequence, example(), now));
+        }
+        let wake = now + Duration::from_millis(42);
+        assert_eq!(jitter.discard_stale(wake), 0);
+        for _ in 0..3 {
+            assert!(!jitter.pop(wake).unwrap().1);
+        }
+        assert!(jitter.pop(wake).is_none());
     }
     #[test]
     fn network_requires_valid_endpoints_not_keys() {
