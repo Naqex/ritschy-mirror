@@ -1,7 +1,7 @@
 use crate::{
     audio,
     config::{self, AudioSource, CaptureMode, Config, Role},
-    input_share, obs, startup,
+    edges, input_share, obs, startup,
     supervisor::Job,
     video,
 };
@@ -78,6 +78,11 @@ const OBS_FULLSCREEN: usize = 142;
 const OBS_QUALITY: usize = 143;
 const OBS_BUFFERING: usize = 144;
 const CURSOR: usize = 145;
+const EDGE_ON: usize = 146;
+const EDGE_BELOW: usize = 147;
+const EDGE_RIGHT: usize = 148;
+const EDGE_HOME: usize = 210;
+const EDGE_STATUS: usize = 311;
 const PREVIEW_HOST: usize = 310;
 const PREVIEW: usize = 209;
 const REFRESH: usize = 205;
@@ -253,6 +258,8 @@ struct State {
     restore_check: Instant,
     obs_task: Option<std::thread::JoinHandle<Result<obs::PreviewResult, String>>>,
     preview: Option<obs::EmbeddedPreview>,
+    edges: Option<edges::Job>,
+    edge_attempted: String,
 }
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
@@ -409,6 +416,7 @@ impl State {
             || self.bridge.is_some()
             || self.network.is_some()
             || self.obs_task.is_some()
+            || self.edges.is_some()
     }
     fn visible(&self, item: &Item) -> bool {
         if item.page.is_some_and(|page| page != self.page) {
@@ -972,6 +980,50 @@ impl State {
             276,
             270,
         )?;
+        self.item(
+            EDGE_ON,
+            Some(Page::Connection),
+            Visibility::All,
+            w!("BUTTON"),
+            "Chuyển chuột theo màn hình (thử nghiệm)",
+            WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+            [176, 328, 616, 28],
+            true,
+            Font::Body,
+        )?;
+        self.combo(
+            Page::Connection,
+            Visibility::Main,
+            EDGE_BELOW,
+            "Máy phụ nằm dưới",
+            380,
+        )?;
+        self.combo(
+            Page::Connection,
+            Visibility::Main,
+            EDGE_RIGHT,
+            "Máy phụ ở bên phải",
+            432,
+        )?;
+        self.item(
+            EDGE_STATUS,
+            Some(Page::Connection),
+            Visibility::All,
+            w!("STATIC"),
+            "Đã tắt",
+            WINDOW_STYLE(0),
+            [176, 484, 616, 28],
+            true,
+            Font::Body,
+        )?;
+        self.button(
+            Page::Connection,
+            Visibility::All,
+            EDGE_HOME,
+            "Về máy chính",
+            536,
+            220,
+        )?;
         self.label(
             Page::Settings,
             Visibility::All,
@@ -1253,6 +1305,7 @@ impl State {
         check(self.hwnd, EXCLUDE_OBS, self.config.exclude_obs);
         check(self.hwnd, OBS_FULLSCREEN, self.config.obs_fullscreen);
         check(self.hwnd, CURSOR, self.config.image.show_cursor);
+        check(self.hwnd, EDGE_ON, self.config.edges.enabled);
         select(
             self.hwnd,
             OBS_QUALITY,
@@ -1539,11 +1592,10 @@ impl State {
         let labels: Vec<_> = self
             .displays
             .iter()
-            .enumerate()
-            .map(|(i, d)| {
+            .map(|d| {
                 format!(
                     "{} · {} · {} × {}{}",
-                    i + 1,
+                    d.name.rsplit("DISPLAY").next().unwrap_or("?"),
                     d.label,
                     d.width,
                     d.height,
@@ -1569,6 +1621,18 @@ impl State {
                 .iter()
                 .position(|v| v.name == self.config.target_display),
         );
+        for (id, selected) in [
+            (EDGE_BELOW, &self.config.edges.below_monitor_id),
+            (EDGE_RIGHT, &self.config.edges.right_monitor_id),
+        ] {
+            choices(
+                self.hwnd,
+                id,
+                "Không dùng cạnh này",
+                &labels,
+                self.displays.iter().position(|d| d.stable_id == *selected),
+            );
+        }
         let labels: Vec<_> = self
             .devices
             .iter()
@@ -1767,6 +1831,15 @@ impl State {
             .unwrap_or_default();
         self.config.obs_fullscreen = checked(self.hwnd, OBS_FULLSCREEN);
         self.config.image.show_cursor = checked(self.hwnd, CURSOR);
+        self.config.edges.enabled = checked(self.hwnd, EDGE_ON);
+        for (id, selected) in [
+            (EDGE_BELOW, &mut self.config.edges.below_monitor_id),
+            (EDGE_RIGHT, &mut self.config.edges.right_monitor_id),
+        ] {
+            if let Some(d) = picked(self.hwnd, id).and_then(|i| self.displays.get(i)) {
+                *selected = d.stable_id.clone();
+            }
+        }
         self.config.obs_quality = match index(self.hwnd, OBS_QUALITY) {
             Some(1) => "720p30",
             Some(2) => "1080p30",
@@ -1900,7 +1973,7 @@ impl State {
             self.schedule_save();
             return Ok(());
         }
-        if (MODE..=CURSOR).contains(&id)
+        if (MODE..=EDGE_RIGHT).contains(&id)
             && !matches!(id, VIDEO | BRIDGE | NETWORK)
             && (notification == CBN_SELCHANGE
                 || notification == EN_CHANGE
@@ -1936,6 +2009,12 @@ impl State {
             if id == TARGET && picked(self.hwnd, TARGET).is_none() {
                 self.config.target_monitor_id.clear();
             }
+            if id == EDGE_BELOW && picked(self.hwnd, id).is_none() {
+                self.config.edges.below_monitor_id.clear();
+            }
+            if id == EDGE_RIGHT && picked(self.hwnd, id).is_none() {
+                self.config.edges.right_monitor_id.clear();
+            }
             if id == HDMI && picked(self.hwnd, HDMI).is_none() {
                 self.config.hdmi_device.clear();
             }
@@ -1953,6 +2032,12 @@ impl State {
             return Ok(());
         }
         match id {
+            EDGE_HOME => {
+                if let Some(job) = &self.edges {
+                    job.reclaim();
+                }
+                return Ok(());
+            }
             PREVIEW => {
                 if self.preview.take().is_some() {
                     self.note = "Đã dừng xem trước".into();
@@ -2124,7 +2209,9 @@ impl State {
             .iter()
             .filter(|i| i.page.is_some() && self.visible(i))
             .map(|i| {
-                if self.config.role == Role::Secondary && i.page == Some(Page::Video) {
+                if self.config.role == Role::Secondary && matches!(i.id, EDGE_STATUS | EDGE_HOME) {
+                    (if i.id == EDGE_STATUS { 380 } else { 432 }) + i.bounds[3] + 24
+                } else if self.config.role == Role::Secondary && i.page == Some(Page::Video) {
                     if i.id == PREVIEW_HOST {
                         96 + preview_height + 24
                     } else if i.bounds[1] >= 500 {
@@ -2214,6 +2301,14 @@ impl State {
                         154
                     } + if item.id == LAN_STATE { 8 } else { 0 };
                 }
+                if self.config.role == Role::Secondary {
+                    if item.id == EDGE_STATUS {
+                        y = 380;
+                    }
+                    if item.id == EDGE_HOME {
+                        y = 432;
+                    }
+                }
                 y -= self.scroll;
                 if matches!(
                     item.id,
@@ -2240,6 +2335,8 @@ impl State {
                     | OPERATOR
                     | FILTER
                     | DEPTH
+                    | EDGE_BELOW
+                    | EDGE_RIGHT
                     | AUDIO_MODE
                     | OBS_SOURCE
                     | OBS_QUALITY
@@ -2378,6 +2475,23 @@ impl State {
     fn update_controls(&self) {
         set_text(
             self.hwnd,
+            EDGE_STATUS,
+            &self.edges.as_ref().map(|e| e.status()).unwrap_or_else(|| {
+                if self.config.edges.enabled {
+                    "Chưa hoạt động; kiểm tra lỗi".into()
+                } else {
+                    "Đã tắt".into()
+                }
+            }),
+        );
+        unsafe {
+            let _ = EnableWindow(
+                control(self.hwnd, EDGE_HOME),
+                self.edges.is_some() && !self.closing,
+            );
+        }
+        set_text(
+            self.hwnd,
             PREVIEW,
             if self.preview.is_some() {
                 "Dừng xem trước"
@@ -2507,6 +2621,8 @@ impl State {
         }
     }
     fn stop_jobs(&mut self) {
+        self.config.edges.enabled = false;
+        check(self.hwnd, EDGE_ON, false);
         self.config.video_enabled = false;
         self.config.bridge_enabled = false;
         self.config.network_enabled = false;
@@ -2514,6 +2630,9 @@ impl State {
         self.cancel_jobs();
     }
     fn cancel_jobs(&mut self) {
+        if let Some(edge) = &self.edges {
+            edge.request_stop();
+        }
         for job in [&self.video, &self.bridge, &self.network]
             .into_iter()
             .flatten()
@@ -2581,6 +2700,26 @@ impl State {
                     }
                     Ok(Err(error)) => self.error = Some(error),
                     Err(_) => self.error = Some("Không mở được preview OBS.".into()),
+                }
+            }
+        }
+        if self.edges.as_ref().is_some_and(|e| e.finished()) {
+            if let Some(edge) = self.edges.take() {
+                if let Err(error) = edge.finish() {
+                    self.error = Some(error);
+                }
+            }
+        }
+        if !self.smoke && !self.closing && self.pending_save.is_none() {
+            let key = edges::key(&self.config);
+            if key != self.edge_attempted {
+                self.edges.take();
+                self.edge_attempted = key;
+                if self.config.edges.enabled {
+                    match edges::Job::start(self.config.clone()) {
+                        Ok(edge) => self.edges = Some(edge),
+                        Err(error) => self.error = Some(error),
+                    }
                 }
             }
         }
@@ -3238,6 +3377,8 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         restore_check: Instant::now() - Duration::from_secs(3),
         obs_task: None,
         preview: None,
+        edges: None,
+        edge_attempted: String::new(),
     };
     if let Err(error) = state.build() {
         unsafe {

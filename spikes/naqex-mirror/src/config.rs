@@ -28,6 +28,27 @@ pub enum AudioSource {
     System,
 }
 
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct EdgeSettings {
+    pub enabled: bool,
+    pub below_monitor_id: String,
+    pub right_monitor_id: String,
+    pub mwb_settings_path: String,
+    pub port: u16,
+}
+impl Default for EdgeSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            below_monitor_id: String::new(),
+            right_monitor_id: String::new(),
+            mwb_settings_path: String::new(),
+            port: 48082,
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct WindowIdentity {
@@ -115,6 +136,7 @@ impl ImageSettings {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub edges: EdgeSettings,
     pub version: u32,
     pub role: Role,
     pub capture_mode: CaptureMode,
@@ -155,6 +177,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            edges: EdgeSettings::default(),
             version: 1,
             role: Role::Gaming,
             capture_mode: CaptureMode::Display,
@@ -196,6 +219,9 @@ impl Default for Config {
 
 impl Config {
     pub fn validate(&self) -> Result<(), String> {
+        if self.edges.port == 0 {
+            return Err("Cổng chuyển chuột phải khác 0.".into());
+        }
         self.image.validate()?;
         if !matches!(
             self.obs_quality.as_str(),

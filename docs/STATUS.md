@@ -4,7 +4,9 @@ Updated: 2026-12-01. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN and the existing shared
 capture-card/Dell passthrough. Four GPU outputs are occupied. No Computer Use.
 
-The current native version is0.4.1 with automatic saving/restoration, image controls,
+The current native source version is0.5.0 with experimental per-monitor mouse edges
+backed by MWB, off by default and awaiting two-machine acceptance. It retains
+automatic saving/restoration, image controls,
 multi-app/system audio and embedded OBS preview, alongside Windows startup,
 hidden startup and close-to-tray preferences. It retains the owner-requested direct
 UDP PCM protocolv2 from0.2.0, without an audio key or handshake.
@@ -45,6 +47,18 @@ Accepted routing and constraints: [design record](REWRITE_PROPOSAL.md).
 Phase0-2 gate verification remains open. Do not claim hotplug recovery,
 HDR correctness, lower game overhead or long-run synchronization
 on these results alone. Upstream runtime, license, history and docs are preserved.
+
+For the0.5 iteration the owner switched off the laptop and authorized continuing
+local work. Geometry/packet/provider-restore checks passed (3focused tests), and
+local UI lifecycle/scroll smoke passed. The prepared main config selects below
+display4/right of display3 but keeps custom edges disabled, leaving MWB unchanged.
+Current diagnostic execution exposes only `WinDisc` to WinForms and no DXGI
+display/audio outputs, including through the temporary interactive task. The
+saved identities are retained. Physical edge resolution and the read-only DDC
+probe cannot complete here; this is not evidence that the card lacks DDC/CI.
+Laptop deployment, UDP handoff/positioning, pointer feel and hardware power tests
+are NOT RUN for this iteration. No laptop polling, firmware, driver, encoder,
+display-mode or broad system configuration changes were made after it shut down.
 
 ## Repository state
 

@@ -32,6 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Debug)]
 pub struct DisplayInfo {
+    pub bounds: RECT,
     pub name: String,
     pub stable_id: String,
     pub label: String,
@@ -180,6 +181,7 @@ fn outputs(factory: &IDXGIFactory2) -> Result<Vec<Output>, String> {
             let name = wide(&desc.DeviceName);
             result.push(Output {
                 info: DisplayInfo {
+                    bounds: desc.DesktopCoordinates,
                     label: names
                         .get(&name)
                         .map(|x| x.0.clone())

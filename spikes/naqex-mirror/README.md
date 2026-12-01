@@ -9,9 +9,12 @@ Version 0.4.0 adds automatic saving/restoration, image controls, multi-app/syste
 return audio and an embedded OBS capture preview.
 Version 0.4.1 routes wheel input over closed fields to page scrolling, repaints
 after moving controls and avoids resizing the OBS projector when only scrolling.
+Version 0.5.0 adds experimental per-monitor mouse edges backed by the paired MWB
+provider. It is off by default; two-machine handoff has not been accepted yet.
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
-but a saved 0.4.0 config should not be reopened using an older executable.
+but a saved 0.5.0 config should not be reopened using an older executable. Keep
+the previous config together with its executable for rollback.
 
 ## Build and run
 
@@ -133,6 +136,9 @@ Chạy `./Setup-InputSharing.ps1 -Install -OpenSettings` trên mỗi máy để 
 ghép máy. Profile mới chỉ bật module này, chặn chuyển ở fullscreen và bật
 relative mouse cho nhiều màn. Xem [cách ghép và chuyển máy](INPUT_SHARING.md).
 Provider chạy độc lập với Mirror/audio; chưa nghiệm thu độ trễ hai máy.
+Trang **Kết nối** còn có **Chuyển chuột theo màn hình (thử nghiệm)**, chọn màn
+ở phía trên/phía trái máy phụ và nút **Về máy chính**. Bản chuẩn bị hiện để tính
+năng tắt; xem [phạm vi và kiểm chứng](INPUT_SHARING.md#chuyển-theo-từng-màn-hình--050-thử-nghiệm).
 
 ## Diagnostics
 

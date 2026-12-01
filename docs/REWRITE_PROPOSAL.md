@@ -296,3 +296,50 @@ References: [OBS source audio options](https://obsproject.com/kb/video-capture-s
 
 This proposal supplements the existing charter and Phase 2 work; it does not
 replace the status ledger or sign off any Phase 0-2 acceptance gate.
+
+## Receiver GPU and shared-output power decision — 2026-12-01
+
+Keep the existing GPU -> card -> HDMI/VGA -> Dell wiring. The Dell and USB capture
+consume one incoming HDMI image; software cannot make those two physical paths
+independent GPU outputs. Turning off display4 in Windows can remove the card's
+signal as well. Stopping mirroring merely restores the shared extended desktop,
+so it is not a capture/stream privacy switch.
+
+- Dell off, capture on: use the Dell's own power button while keeping the card
+  powered. Continued capture depends on the actual card/adapter retaining its
+  HDMI connection/EDID when the downstream monitor powers off; this must be tested.
+- Dell on, capture off: stop/deactivate USB acquisition in OBS while preserving
+  card power and loop-out. Closing Mirror's projector alone does not deactivate
+  the OBS source. Disabling USB power/device is not equivalent and may break Dell.
+- Both off: stop capture and power off Dell. Avoid adding an app control labelled
+  Dell-only power until the exact target and DDC path have been verified.
+
+Dell documents DDC/CI on E1916HV, but support by the monitor does not establish
+that commands traverse this capture-card and HDMI/VGA path. The current read-only
+probe could not find display4 in the execution desktop, so capability remains
+unknown. No power/brightness command or display-mode change was sent.
+
+Keep the default neutral image settings first: exposure0, saturation/contrast/
+gamma1, linear scaling, sharpness0, SDR8bit. HDR must be tone-mapped before the
+non-HDR card receives it; lost/clipped HDR detail cannot be reconstructed on the
+receiver. Receiver post-processing/mods add work and may change the calibrated
+look. Do not stack another HDR-to-SDR pass onto the already mapped SDR signal.
+
+The last online laptop inventory reported Core i5-10310U and Intel UHD. Its OBS
+log showed D3D11 on Intel, QuickSync H.264/HEVC encoders available, and a1080p60
+MJPEG card source. This is availability/negotiated-source evidence, not proof of
+sustained unique60fps, a specific active encoder profile or low CPU usage.
+Recommend QSV H.264 for that receiver's stream; for a secondary NVIDIA PC, choose
+its supported NVENC encoder. Check the actual GPU/model before selecting codecs.
+The gaming RTX2070SUPER already runs the D3D11 mapping/scaling shader; encoding
+on that GPU would add an unnecessary stage to the current raw-HDMI design.
+
+Next useful tuning when the laptop is available: compare supported card formats
+and buffering, avoid unnecessary upscaling, verify Rec.709/range and A/V offset,
+and measure receiver/render/encoder load before adding effects. Multi-app audio
+buffer drops remain a separate unresolved quality issue. No claim of maximum
+performance or measured FPS improvement is supported yet. No receiver encoder,
+format, firmware or graphics mod was changed during the offline phase.
+
+Primary sources: [Dell E1916HV manual](https://dl.dell.com/manuals/all-products/esuprt_electronics_accessories/esuprt_electronics_accessories_monitors/dell-e1916hv-monitor_User%27s-Guide_en-us.pdf),
+[OBS hardware encoder guidance](https://obsproject.com/kb/hardware-encoding).

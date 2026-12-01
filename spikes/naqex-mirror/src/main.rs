@@ -3,6 +3,7 @@
 mod audio;
 mod audio_mix;
 mod config;
+mod edges;
 mod input_share;
 mod obs;
 mod pcm;
@@ -26,6 +27,7 @@ fn main() {
                 | "--ui-smoke"
                 | "--remember-displays"
                 | "--obs-preview"
+                | "--edge-check"
         )
     });
     if cli {
@@ -47,6 +49,7 @@ fn main() {
                     | "--input-status"
                     | "--remember-displays"
                     | "--obs-preview"
+                    | "--edge-check"
             )
         }) {
             use windows::core::{w, PCWSTR};
@@ -79,6 +82,7 @@ fn execute() -> Result<(), String> {
           --obs-preview [--source NAME] [--fullscreen]: open the local OBS capture projector.\n\
           --quit: stop workers and exit the running desktop app.\n\
           --input-status: report PowerToys installation, not peer connectivity.\n\
+          --edge-check: validate saved mouse edges and the existing MWB TCP connection.\n\
           --input-settings: open Mouse Without Borders pairing/settings.\n\
           --config FILE: use explicit local JSON config.\n\
           --run video|bridge|network|process-capture|endpoint-capture --seconds N: bounded diagnostic run (1..3600).\n\
@@ -99,10 +103,10 @@ fn execute() -> Result<(), String> {
     }
     if args.iter().any(|arg| arg == "--inventory") {
         println!("DISPLAY INVENTORY (identities must be selected explicitly)");
-        for (index, display) in video::list_displays()?.iter().enumerate() {
+        for display in &video::list_displays()? {
             println!(
                 "{}: {} | {}×{} | HDR={}",
-                index + 1,
+                display.name.rsplit("DISPLAY").next().unwrap_or("?"),
                 display.label,
                 display.width,
                 display.height,
@@ -149,6 +153,10 @@ fn execute() -> Result<(), String> {
     let path = value("--config")?
         .map(std::path::PathBuf::from)
         .unwrap_or_else(config::default_path);
+    if args.iter().any(|v| v == "--edge-check") {
+        println!("{}", edges::check(&config::Config::load(&path)?)?);
+        return Ok(());
+    }
     if args.iter().any(|v| v == "--remember-displays") {
         let displays = video::list_displays()?;
         let select = |flag: &str| -> Result<&video::DisplayInfo, String> {

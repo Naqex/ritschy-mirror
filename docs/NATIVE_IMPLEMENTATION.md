@@ -1,5 +1,68 @@
 # Native prototype implementation and verification
 
+## Version 0.5.0 — experimental monitor edges
+
+Owner authorized the monitor-edge extension while retaining MWB for input
+transport, then switched the laptop off and authorized local/offline work.
+The feature is implemented but **disabled pending a real two-machine trial**.
+It is not a replacement keyboard/mouse transport and does not modify upstream
+PowerToys binaries, pairing keys, clipboard/file-transfer choices or service mode.
+
+Data/state ownership: a dedicated native thread owns its WH_MOUSE_LL hook and UDP
+socket. The hook records only a candidate boundary crossing and always calls the
+next hook; I/O and MWB switching stay outside the hook callback. The worker pumps
+Windows messages while waiting for control traffic. Stable monitor IDs select the
+exposed bottom/right edges; coordinates along each edge map proportionally to the
+secondary machine's primary monitor. Local neighboring monitors and24px corner
+zones do not become portals. Cooldown prevents immediate return loops.
+
+The paired MWB configuration supplies the machine slots and existing Ctrl+Alt
+switch shortcuts. A small UDP48082 channel carries only heartbeat, handoff,
+acknowledgement and entry position; MWB carries continuous input. Packets are
+bounded and accepted only from the configured peer address/port. This is plain
+LAN traffic, consistent with the owner's transport preference. It does not create
+a firewall rule or add encryption/keys. Fullscreen foreground windows and held
+mouse/modifier keys prevent a new outward handoff.
+
+The worker leases MWB's standard Easy Mouse setting only while both applications
+and the MWB peer are available, avoiding competing edge detection. It restores
+that one setting on disconnect/disable/exit; a small local rollback journal
+recovers the old value after an interrupted lease. Other MWB settings are read
+again before restoration so unrelated edits survive. The new Home action requests
+return to the gaming PC. This uses MWB's existing shortcut behavior, including a
+bootstrap mouse packet before receiver positioning; actual ordering,80ms placement
+settling, Wi-Fi behavior and perceived continuity remain unverified on hardware.
+Manual MWB switching remains the recovery path if the coordinator crashes.
+
+UI exposes enable, below-monitor/right-monitor selection and Home. Display labels
+now follow the Windows GDI display-number suffix, not GPU enumeration order.
+The prepared main profile retains display3 as video source and display4 as output,
+and separately preselects those identities for right/below mouse edges. Edges are
+off and current video/audio enabled states are preserved, not forced on.
+
+Focused Release tests:3passed (edge geometry/occupied neighbors/proportional return,
+packet framing and provider rollback including an interrupted-lease fixture).
+Local native UI smoke passed: autosave, pages, DPI layout, wheel field protection,
+scroll geometry and tray lifecycle, including the final desktop candidate.
+No full suite, game benchmark or live input injection test was run for this feature.
+Final Release build20.21s, executable1236480bytes, SHA256
+`59F744953659D6D6AAB036A82D7BE670D5122A8FC0FF956170A2AB9F706C0D42`.
+The main deployed file and portable manifest identify that binary. The actual MWB
+profile still reports standard Easy Mouse=1, while custom edges remain disabled.
+
+Current diagnostics through both command execution and a temporary interactive
+task expose WinForms `WinDisc` and zero DXGI display/audio entries. `--edge-check`
+therefore refuses to resolve the saved physical edges; the read-only DDC probe
+reports display4 absent. No conclusion about the actual Dell/card DDC capability
+can be drawn. No monitor mode/power, graphics driver/firmware or encoder setting
+was changed. Laptop deployment, UDP coordination and two-way cursor positioning
+are **NOT RUN** because the owner shut the laptop down. Existing live capture,
+preview and audio acceptance from0.4 remain historical evidence.
+
+References inspected: [MWB pinned switch/edge implementation](https://github.com/microsoft/PowerToys/tree/v0.102.3101/src/modules/MouseWithoutBorders/App),
+[native hook contract](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowshookexw),
+[SendInput integrity/key-state constraints](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput).
+
 ## Version 0.4.1 — wheel and scroll correction
 
 The owner reported stale/flickering content during scrolling and wheel input
