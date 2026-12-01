@@ -1,5 +1,52 @@
 # Native prototype implementation and verification
 
+## Version 0.5.5 — HDR diffuse-white preservation, 2026-12-02
+
+The previously selected extended-Reinhard luminance operator compresses the whole
+linear range: neutral paper white becomes about 0.748 sRGB at the saved 200/1000
+nit configuration. This was a concrete contributor to gray-looking diffuse whites,
+not proof that every perceived capture difference came from this curve.
+
+New `shoulder` operator, shown as **Giữ trắng · nhẹ**, keeps linear luminance
+unchanged up to knee k=0.75. Above it, with t=L-k and configured peak P>=1, the
+mapping is `k + t / (1 + t * (1/(1-k) - 1/(P-k)))`. It is continuous with unit
+slope at the knee and maps P to 1. CPU computes the two shoulder constants; the
+existing pixel shader applies them. RGB gamut compression toward the mapped
+neutral uses channel extrema instead of six channel branches. It remains a
+single draw/pass with the same texture reads and no LUT, readback or new filter
+in production. This is a custom curve, not certified BT.2390/BT.2446 mapping.
+
+New profiles default to shoulder; saved legacy operator strings still round-trip
+and the UI retains all four earlier choices. Only the local main profile was
+switched from luminance to shoulder, with previous config/executable backed up.
+Exposure/saturation/contrast/gamma, 8-bit output, bilinear and 60fps remain unchanged.
+Both FP16 SDR capture paths retain scale=1, peak=1 and linear=1; HDR scRGB retains
+the 80-nit reference scaling described by
+[Microsoft Advanced Color](https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range).
+
+Focused verification: two existing SDR/HDR scaling tests and one explicitly
+opted-in offscreen D3D11 readback fixture passed. Actual shader output: mid-gray
+0.4614, neutral HDR paper white 0.9447 (legacy 0.7484), HDR peak 1.0000, SDR white
+1.0000. Every gray/highlight step remained distinct; neutral channels matched,
+colored samples remained finite/bounded, and the CPU/HLSL constant-buffer layout
+was checked through rendering. The fixture is compiled only for tests.
+
+GNU Release build passed, final incremental build 21.25s; executable 1208832 bytes,
+SHA256 `462C3D1CD7D9861ABD75CB6BCF288353D345E5FA62215BC96CF07A318D58A1B2`.
+UI smoke passed on both PCs. A three-second real display3→display4 diagnostic
+completed (1 presented frame, 157 idle checks on a static desktop). This proves
+progress through the actual FP16 capture/shader/output path, not game FPS.
+The same executable is deployed to both PCs, with both UI processes responding.
+
+Before/after PNGs were acquired directly from OBS's `Video Capture Device` source
+via its WebSocket API and kept only in ignored local deployment artifacts. They
+confirm the card path is delivering the changed output; they are uncalibrated
+wallpaper captures, not a colorimeter result. The live source remains Rec.709,
+MJPEG, auto range, hardware decode on, buffering off. No source-range or OBS
+video-output-range setting was changed. Card range calibration, HDR test scenes,
+physical monitor appearance and game frame-time/performance comparison were
+NOT RUN; owner visual acceptance remains pending. No audio/input suite was rerun.
+
 ## Version 0.5.4 — gain, remembered preview and local sender mute, 2026-12-02
 
 HDMI and return-audio playback gain now accept 0–300% through configuration,

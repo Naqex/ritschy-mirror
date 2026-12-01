@@ -83,7 +83,7 @@ impl Default for ImageSettings {
             show_cursor: false,
             preset: "balanced".into(),
             source_color: "auto".into(),
-            operator: "luminance".into(),
+            operator: "shoulder".into(),
             tonemap: true,
             exposure: 0.0,
             saturation: 1.0,
@@ -102,7 +102,7 @@ impl ImageSettings {
         if !matches!(self.source_color.as_str(), "auto" | "sdr" | "hdr")
             || !matches!(
                 self.operator.as_str(),
-                "luminance" | "reinhard" | "hable" | "aces"
+                "shoulder" | "luminance" | "reinhard" | "hable" | "aces"
             )
             || !matches!(self.filter.as_str(), "point" | "linear" | "sharp")
             || ![8, 10].contains(&self.bit_depth)

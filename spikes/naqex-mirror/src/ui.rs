@@ -1279,7 +1279,13 @@ impl State {
             (SOURCE_COLOR, vec!["Tự nhận diện", "SDR", "HDR (scRGB)"]),
             (
                 OPERATOR,
-                vec!["Reinhard theo độ sáng", "Reinhard RGB", "Hable", "ACES"],
+                vec![
+                    "Giữ trắng · nhẹ",
+                    "Reinhard theo độ sáng",
+                    "Reinhard RGB",
+                    "Hable",
+                    "ACES",
+                ],
             ),
             (
                 FILTER,
@@ -1405,9 +1411,10 @@ impl State {
             self.hwnd,
             OPERATOR,
             match image.operator.as_str() {
-                "reinhard" => 1,
-                "hable" => 2,
-                "aces" => 3,
+                "luminance" => 1,
+                "reinhard" => 2,
+                "hable" => 3,
+                "aces" => 4,
                 _ => 0,
             },
         );
@@ -2002,10 +2009,11 @@ impl State {
         }
         .into();
         self.config.image.operator = match index(self.hwnd, OPERATOR) {
-            Some(1) => "reinhard",
-            Some(2) => "hable",
-            Some(3) => "aces",
-            _ => "luminance",
+            Some(1) => "luminance",
+            Some(2) => "reinhard",
+            Some(3) => "hable",
+            Some(4) => "aces",
+            _ => "shoulder",
         }
         .into();
         self.config.image.filter = match index(self.hwnd, FILTER) {

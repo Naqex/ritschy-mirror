@@ -22,6 +22,8 @@ window title or executable. Apps with visible windows appear first. Filtering
 preserves hidden selections; multiple-app mode shows the total selected count.
 Version 0.5.4 extends playback gain to 300%, remembers the preview on/off choice,
 and adds temporary local-output muting while the secondary PC sends audio.
+Version 0.5.5 adds a lightweight highlight shoulder for HDR→SDR with preserved
+midtones and brighter diffuse whites, alongside the existing tone operators.
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
 but a saved 0.5.0 config should not be reopened using an older executable. Keep
@@ -48,6 +50,22 @@ That file stores local endpoint selections; no pairing key is needed.
 Display device paths, playback endpoint IDs, application paths and window
 identities are remembered. Raw HWND/PID/GDI identifiers are never trusted after
 reopening. Missing sources wait for a match; ambiguous windows require selection.
+
+## HDR → SDR
+
+**Giữ trắng · nhẹ** là chế độ tone mapping mặc định cho cấu hình mới. Nó giữ
+độ sáng tuyến tính tới mức 0,75 so với trắng tham chiếu, sau đó nén mềm highlight
+để đỉnh HDR đã khai báo về trắng SDR. Đây là đường cong tùy chỉnh, không phải
+BT.2390. Cấu hình cũ giữ operator đã lưu; vẫn chọn được Reinhard, Hable và ACES.
+
+Hệ số nén tính trên CPU, áp dụng trong lượt pixel shader hiện có, không thêm lần
+lấy mẫu ảnh, frame readback hoặc LUT. Mặc định dùng 8 bit, bilinear và không tăng
+nét. Không cần bộ lọc màu bổ sung trên laptop. Độ trắng tham chiếu và đỉnh HDR vẫn
+có thể chỉnh theo nội dung; nguồn SDR FP16 giữ scale 1 và chỉ mã hóa sRGB một lần.
+
+Color range của nguồn USB capture và color range của video OBS là hai thiết lập
+khác nhau. Giữ tự nhận diện khi chưa có mẫu chuẩn đo dải màu của card; ép Full
+hoặc Partial chỉ theo cảm giác có thể làm xám đen hoặc mất chi tiết sáng/tối.
 
 ## Giao diện và chạy nền
 

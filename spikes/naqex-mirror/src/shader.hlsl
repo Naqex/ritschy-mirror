@@ -15,6 +15,7 @@ cbuffer Params : register(b0) {
     float2 Texel;
     float2 CropMin;
     float2 CropMax;
+    float4 Shoulder; // knee and compression are computed once on the CPU.
 };
 struct VertexOut { float4 position : SV_Position; float2 uv : TEXCOORD0; };
 VertexOut VSMain(uint id : SV_VertexID) {
@@ -54,18 +55,23 @@ float4 PSMain(VertexOut input) : SV_Target {
         else if(Operator==2) value=HableCurve(value)/max(HableCurve(SourcePeak.xxx),1e-6);
         else if(Operator==3) value=saturate((value*(2.51*value+.03))/(value*(2.43*value+.59)+.14));
         else {
-        // Extended Reinhard on luminance; deliberately not labelled BT.2390.
         float luma = max(dot(value, float3(0.2126, 0.7152, 0.0722)), 0);
-        float mapped = luma * (1 + luma / (SourcePeak * SourcePeak)) / (1 + luma);
+        float mapped;
+        if (Operator==4) {
+            // Identity below the knee, C1 continuous shoulder, declared peak maps to white.
+            float highlights = max(luma - Shoulder.x, 0);
+            mapped = min(luma, Shoulder.x) + highlights / (1 + highlights * Shoulder.y);
+        } else {
+            // Legacy extended Reinhard; deliberately not labelled BT.2390.
+            mapped = luma * (1 + luma / (SourcePeak * SourcePeak)) / (1 + luma);
+        }
         value *= luma > 0 ? mapped / luma : 0;
         // Compress out-of-gamut excursions toward mapped neutral before clipping.
         float3 neutral = mapped.xxx;
         float3 delta = value - neutral;
-        float scale = 1;
-        [unroll] for (uint channel = 0; channel < 3; ++channel) {
-            if (delta[channel] > 0) scale = min(scale, (1 - mapped) / delta[channel]);
-            if (delta[channel] < 0) scale = min(scale, -mapped / delta[channel]);
-        }
+        float upper = max(max(delta.r, delta.g), delta.b);
+        float lower = min(min(delta.r, delta.g), delta.b);
+        float scale = min(1, min((1 - mapped) / max(upper, 1e-6), mapped / max(-lower, 1e-6)));
         value = neutral + delta * saturate(scale);
         }
     }

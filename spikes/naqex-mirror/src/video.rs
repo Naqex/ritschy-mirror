@@ -372,6 +372,17 @@ struct Params {
     texel: [f32; 2],
     crop_min: [f32; 2],
     crop_max: [f32; 2],
+    shoulder: [f32; 4],
+}
+
+fn shoulder(peak: f32) -> [f32; 4] {
+    let knee = 0.75;
+    [
+        knee,
+        1.0 / (1.0 - knee) - 1.0 / (peak.max(1.0) - knee),
+        0.0,
+        0.0,
+    ]
 }
 
 fn light(is_hdr: bool, paper: f32, peak: f32) -> (f32, f32) {
@@ -1013,6 +1024,7 @@ pub fn run(
                     "reinhard" => 1,
                     "hable" => 2,
                     "aces" => 3,
+                    "shoulder" => 4,
                     _ => 0,
                 },
                 sharpness: if config.image.filter == "sharp" {
@@ -1023,6 +1035,7 @@ pub fn run(
                 texel: [1.0 / desc.Width as f32, 1.0 / desc.Height as f32],
                 crop_min: [crop[0], crop[1]],
                 crop_max: [crop[0] + crop[2], crop[1] + crop[3]],
+                shoulder: shoulder(peak),
             };
             let viewport = viewport(
                 (
@@ -1129,3 +1142,7 @@ mod tests {
         compile(windows::core::s!("PSMain"), windows::core::s!("ps_5_0")).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "video_fixture.rs"]
+mod fixture;

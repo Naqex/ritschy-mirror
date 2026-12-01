@@ -4,7 +4,11 @@ Updated: 2026-12-02. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN and the existing shared
 capture-card/Dell passthrough. Four GPU outputs are occupied. No Computer Use.
 
-The current native source version is 0.5.4. The return-audio application picker
+The current native source version is 0.5.5. A single-pass HDR highlight shoulder
+now preserves lower/mid tones and brighter diffuse whites; GPU readback and a
+bounded display3→display4 run passed. The main profile selects the new mode;
+legacy operators remain available. No game-FPS or calibrated card-range claim
+is made. The return-audio application picker
 now shows friendly application names and window titles, prioritizes visible apps,
 and supports search without dropping hidden selections. Playback gain now reaches
 300%; preview on/off is remembered; the secondary sender can temporarily mute
