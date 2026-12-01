@@ -77,7 +77,7 @@ fn execute() -> Result<(), String> {
           --inventory: list active displays and playback devices; no private IDs.\n\
           --ui-smoke: create settings and exit without starting workers.\n\
           --show: open settings even when hidden startup is enabled.\n\
-          --preview: open the secondary-PC video page with an embedded OBS preview.\n\
+          --preview: show the secondary-PC video page; resume preview only when previously enabled.\n\
           --startup: Windows sign-in entrypoint; respects saved restore preferences.\n\
           --remember-displays --source NAME --target NAME: remember stable display identities only.\n\
           --obs-preview [--source NAME] [--fullscreen]: open the local OBS capture projector.\n\

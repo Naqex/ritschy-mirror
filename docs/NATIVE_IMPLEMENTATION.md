@@ -1,5 +1,46 @@
 # Native prototype implementation and verification
 
+## Version 0.5.4 — gain, remembered preview and local sender mute, 2026-12-02
+
+HDMI and return-audio playback gain now accept 0–300% through configuration,
+trackbars, live Job gain and WASAPI rendering. Defaults remain 100%. Existing
+finite sample clipping stays in the renderer; boosting a loud source may distort.
+No loudness normalization, compressor or new audio-processing worker was added.
+
+`preview_enabled` remembers the user's open/stop choice using the existing
+500ms autosave. New/missing preferences default to stopped. Reopening restores an
+enabled secondary preview when resume-on-launch is on. The older `--preview`
+argument now selects the video page without forcing a stopped preview to open.
+Exiting preserves the preference; stopping preview closes only its OBS projector.
+
+`mute_local_on_send` defaults off and can be changed while sending. A secondary
+network Job owns a temporary mute guard for all playback endpoints active when
+enabled, covering all local apps; microphones are untouched. It snapshots and
+persists original mute flags before applying endpoint mute. Stop, worker failure,
+normal exit or disabling the option restores those flags. Reopening recovers an
+exited owner's lease; PID plus process creation time prevent mistaking a reused
+PID for the live owner. No new timer, polling thread or virtual audio driver is
+required. Newly connected playback devices require toggling the option again;
+unavailable endpoints can leave recovery pending and report an error.
+
+Focused checks: three config/live-gain tests passed (new preferences and boost
+round-trip, invalid/upper-bound gain, live boost and non-finite handling). Release
+build passed, final incremental build 20.43s, executable 1208320 bytes, SHA256
+`3D9A0CF78F75344979AA508624AAA656D76B27C7DFFF51138A2A59A7F59BAB35`.
+The same binary is deployed on both PCs; UI smoke passed on both, including
+250% gain plus preview on/off/mute autosave, and the existing selector, scroll,
+DPI/layout/tray checks. Both UI processes are responding.
+
+An explicitly opted-in interactive laptop hardware test passed in 2.15s: it muted
+all currently active playback outputs, rendered a generated signal at 300% gain,
+and received nonzero process-loopback PCM (peak 0.736). It also verified original
+mute flags after normal restore and simulated stale-owner recovery, and verified
+that recovery does not unmute a live owner. No recovery journal remained afterward.
+The peak establishes signal presence, not calibrated gain, fidelity or latency.
+No full audio suite, network benchmark, physical reboot, exclusive/offload-app or
+hot-plug test was run. Full OBS preview restart acceptance was not repeated;
+preview preference persistence was verified by UI autosave and config checks.
+
 ## Version 0.5.3 — searchable audio application picker, 2026-12-02
 
 The old return-audio selector listed deduplicated executable filenames from all

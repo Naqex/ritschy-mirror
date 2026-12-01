@@ -68,6 +68,149 @@ impl Drop for ComGuard {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct OutputMuteState {
+    owner: u32,
+    owner_started: u64,
+    outputs: Vec<(String, bool)>,
+}
+fn process_started(pid: u32) -> Result<u64, String> {
+    use windows::Win32::{Foundation::FILETIME, System::Threading::*};
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+        .map_err(|e| e.to_string())?;
+    let (mut created, mut exited, mut kernel, mut user) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    let result =
+        unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) };
+    let _ = unsafe { CloseHandle(process) };
+    result.map_err(|e| e.to_string())?;
+    Ok(((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64)
+}
+fn mute_state_path() -> std::path::PathBuf {
+    crate::config::default_path().with_file_name("output-mute.local.json")
+}
+fn output_volume(id: &str) -> Result<Endpoints::IAudioEndpointVolume, String> {
+    let wide: Vec<_> = id.encode_utf16().chain(Some(0)).collect();
+    let device = unsafe { enumerator()?.GetDevice(PCWSTR(wide.as_ptr())) }
+        .map_err(|e| format!("Không tìm thấy đầu ra cần khôi phục tiếng: {e}"))?;
+    unsafe { device.Activate(CLSCTX_ALL, None) }
+        .map_err(|e| format!("Không điều chỉnh được tiếng máy phụ: {e}"))
+}
+fn restore_outputs(state: &OutputMuteState) -> Result<(), String> {
+    let mut error = None;
+    for (id, muted) in &state.outputs {
+        let result = output_volume(id).and_then(|volume| unsafe {
+            volume
+                .SetMute(*muted, std::ptr::null())
+                .map_err(|e| e.to_string())
+        });
+        if let Err(e) = result {
+            error = Some(e);
+        }
+    }
+    if let Some(error) = error {
+        return Err(error);
+    }
+    std::fs::remove_file(mute_state_path())
+        .map_err(|e| format!("Không xóa được trạng thái tắt tiếng tạm: {e}"))
+}
+pub fn recover_output_mute() -> Result<(), String> {
+    let path = mute_state_path();
+    if !path.exists() {
+        return Ok(());
+    }
+    let _com = ComGuard::new()?;
+    let state: OutputMuteState =
+        serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
+            .map_err(|e| format!("Không đọc được trạng thái khôi phục loa: {e}"))?;
+    // Diagnostic runs can coexist with the UI. Never restore a live sender's mute lease.
+    if process_started(state.owner).ok() == Some(state.owner_started) {
+        return Ok(());
+    }
+    restore_outputs(&state)
+}
+pub struct OutputMute {
+    state: OutputMuteState,
+    active: bool,
+    _com: ComGuard,
+}
+impl OutputMute {
+    pub fn new() -> Result<Self, String> {
+        recover_output_mute()?;
+        let com = ComGuard::new()?;
+        let collection = unsafe { enumerator()?.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) }
+            .map_err(|e| e.to_string())?;
+        let count = unsafe { collection.GetCount() }.map_err(|e| e.to_string())?;
+        if count == 0 {
+            return Err("Không có đầu ra âm thanh máy phụ đang hoạt động.".into());
+        }
+        let mut outputs = Vec::new();
+        for i in 0..count {
+            let device = unsafe { collection.Item(i) }.map_err(|e| e.to_string())?;
+            let volume: Endpoints::IAudioEndpointVolume =
+                unsafe { device.Activate(CLSCTX_ALL, None) }.map_err(|e| e.to_string())?;
+            outputs.push((
+                endpoint_id(&device)?,
+                unsafe { volume.GetMute() }
+                    .map_err(|e| e.to_string())?
+                    .as_bool(),
+            ));
+        }
+        let state = OutputMuteState {
+            owner: std::process::id(),
+            owner_started: process_started(std::process::id())?,
+            outputs,
+        };
+        let path = mute_state_path();
+        std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+        // Persist original states before touching Windows, so reopening can recover after a crash.
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|_| {
+                "Một phiên Mirror khác đang quản lý tắt tiếng, hoặc loa chưa khôi phục được."
+                    .to_string()
+            })?;
+        let bytes = serde_json::to_vec(&state).map_err(|e| e.to_string())?;
+        use std::io::Write;
+        if let Err(error) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
+            drop(file);
+            let _ = std::fs::remove_file(path);
+            return Err(error.to_string());
+        }
+        drop(file);
+        let mute = Self {
+            state,
+            active: true,
+            _com: com,
+        };
+        for (id, _) in &mute.state.outputs {
+            unsafe { output_volume(id)?.SetMute(true, std::ptr::null()) }
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(mute)
+    }
+    pub fn restore(&mut self) -> Result<(), String> {
+        if self.active {
+            restore_outputs(&self.state)?;
+            self.active = false;
+        }
+        Ok(())
+    }
+}
+impl Drop for OutputMute {
+    fn drop(&mut self) {
+        if let Err(error) = self.restore() {
+            eprintln!("Khôi phục tiếng máy phụ: {error}");
+        }
+    }
+}
+
 struct AudioEvent(HANDLE);
 impl AudioEvent {
     fn new() -> Result<Self, String> {
@@ -690,7 +833,7 @@ pub fn render(
         };
         let gain_value = f32::from_bits(gain.load(Ordering::Relaxed));
         let gain_value = if gain_value.is_finite() {
-            gain_value.clamp(0.0, 2.0)
+            gain_value.clamp(0.0, crate::config::MAX_AUDIO_GAIN)
         } else {
             0.0
         };
@@ -740,6 +883,123 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "Mutes playback briefly; run explicitly in an interactive Windows session"]
+    fn process_loopback_survives_local_output_mute() -> Result<(), String> {
+        let _com = ComGuard::new()?;
+        let devices = list_devices()?;
+        let output = devices
+            .iter()
+            .find(|d| d.is_default)
+            .ok_or("No default playback device")?
+            .id
+            .clone();
+        let original: Vec<_> = devices
+            .iter()
+            .map(|d| {
+                Ok((
+                    d.id.clone(),
+                    unsafe { output_volume(&d.id)?.GetMute() }
+                        .map_err(|e| e.to_string())?
+                        .as_bool(),
+                ))
+            })
+            .collect::<Result<_, String>>()?;
+        let mut mute = OutputMute::new()?;
+        recover_output_mute()?;
+        for (id, _) in &original {
+            assert!(unsafe { output_volume(id)?.GetMute() }
+                .map_err(|e| e.to_string())?
+                .as_bool());
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let stats = Arc::new(AudioStats::default());
+        let (source, input) = std::sync::mpsc::sync_channel(24);
+        let (captured, recording) = std::sync::mpsc::sync_channel(24);
+        let end = stop.clone();
+        let info = stats.clone();
+        let capture = std::thread::spawn(move || {
+            capture(
+                CaptureMode::IncludeProcess(std::process::id()),
+                captured,
+                end,
+                info,
+            )
+        });
+        let end = stop.clone();
+        let info = stats.clone();
+        let playback = std::thread::spawn(move || {
+            render(
+                output,
+                input,
+                end,
+                info,
+                Arc::new(AtomicU32::new(3.0f32.to_bits())),
+            )
+        });
+        let mut block = PcmBlock {
+            frames: BLOCK_FRAMES,
+            ..Default::default()
+        };
+        for frame in 0..BLOCK_FRAMES {
+            let value =
+                (frame as f32 * std::f32::consts::TAU * 1000.0 / SAMPLE_RATE as f32).sin() * 0.05;
+            block.samples[frame * 2] = value;
+            block.samples[frame * 2 + 1] = value;
+        }
+        let mut peak = 0.0f32;
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until {
+            let _ = source.try_send(block.clone());
+            for block in recording.try_iter() {
+                for value in &block.samples[..block.frames * 2] {
+                    peak = peak.max(value.abs());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        stop.store(true, Ordering::Release);
+        drop(source);
+        let capture_result = capture.join().map_err(|_| "Capture test panicked")?;
+        let render_result = playback.join().map_err(|_| "Playback test panicked")?;
+        mute.restore()?;
+        capture_result?;
+        render_result?;
+        assert!(
+            peak > 0.07,
+            "Muted process loopback lost the boosted signal: peak={peak}"
+        );
+        for (id, muted) in &original {
+            assert_eq!(
+                unsafe { output_volume(id)?.GetMute() }
+                    .map_err(|e| e.to_string())?
+                    .as_bool(),
+                *muted
+            );
+        }
+        // Simulate an exited owner's persisted lease, then exercise reopening recovery.
+        let mut stale = OutputMute::new()?;
+        stale.state.owner = u32::MAX;
+        std::fs::write(
+            mute_state_path(),
+            serde_json::to_vec(&stale.state).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        if let Err(error) = recover_output_mute() {
+            return Err(error);
+        }
+        stale.active = false;
+        for (id, muted) in &original {
+            assert_eq!(
+                unsafe { output_volume(id)?.GetMute() }
+                    .map_err(|e| e.to_string())?
+                    .as_bool(),
+                *muted
+            );
+        }
+        println!("Muted output capture peak={peak:.3}; normal-stop and stale-owner recovery restored every original mute state.");
+        Ok(())
+    }
     #[test]
     fn pcm_formats_roundtrip_and_sanitize() {
         for encoding in [

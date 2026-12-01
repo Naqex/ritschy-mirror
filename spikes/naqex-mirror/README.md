@@ -20,6 +20,8 @@ consistently with capture, including when Windows scaling is enabled.
 Version 0.5.3 makes the return-audio app picker searchable by friendly name,
 window title or executable. Apps with visible windows appear first. Filtering
 preserves hidden selections; multiple-app mode shows the total selected count.
+Version 0.5.4 extends playback gain to 300%, remembers the preview on/off choice,
+and adds temporary local-output muting while the secondary PC sends audio.
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
 but a saved 0.5.0 config should not be reopened using an older executable. Keep
@@ -57,11 +59,23 @@ reopening. Missing sources wait for a match; ambiguous windows require selection
 - **Âm thanh:** **Truyền qua HDMI** và **Nhận âm thanh** trên máy chính;
   máy phụ chọn một ứng dụng, nhiều ứng dụng hoặc toàn máy rồi **Gửi âm thanh**.
   Chế độ toàn máy mặc định loại OBS để tránh gửi ngược tiếng capture.
+  Âm lượng HDMI và tiếng nhận từ máy phụ chỉnh được từ 0–300%, mặc định 100%.
+  Mức trên 100% tăng biên độ nên tín hiệu lớn có thể bị méo; giảm mức tăng nếu rè.
+  **Tắt tiếng máy phụ khi gửi** tạm mute các đầu ra Windows đang hoạt động,
+  bao gồm cả âm thanh ngoài ứng dụng được chọn. Âm thanh gửi vẫn lấy bằng process
+  loopback. Dừng gửi, thoát app hoặc bỏ chọn sẽ trả lại trạng thái mute ban đầu.
+  Thiết bị đầu ra mới cắm trong khi đang gửi cần tắt/bật lại tùy chọn này.
 - **Kết nối:** địa chỉ hai máy, bộ đệm âm thanh và **Mở Mouse Without Borders**.
 - **Cài đặt:** khởi động cùng Windows, khởi động ẩn, khôi phục luồng và hành vi nút X.
   Thay đổi hợp lệ tự lưu sau khoảng 500 ms; nhập sai giữ cấu hình hợp lệ trước đó.
   Đóng xuống khay giữ các luồng đang chạy; **Thoát ứng dụng**
   trong menu chuột phải biểu tượng khay sẽ dừng luồng và thoát hẳn.
+
+Xem trước mặc định dừng. Mở/dừng xem trước tự lưu; lần mở app sau khôi phục
+trạng thái đã bật nếu **Khôi phục luồng khi mở** đang bật. `--preview` chỉ mở
+trang Hình ảnh, không ép mở preview đã dừng. Dừng preview không dừng OBS hoặc
+stream/ghi hình. Nếu app thoát bất thường khi đang mute, lần mở lại khôi phục
+trạng thái loa từ nhật ký tạm trước khi chạy luồng mới.
 
 Mặc định X thu xuống khay; khởi động cùng Windows và khởi động ẩn đều tắt.
 Khởi động cùng Windows chỉ đăng ký `NaqexMirror` trong HKCU Run của người dùng

@@ -24,6 +24,7 @@ pub struct Job {
     pub network_stats: Arc<transport::NetworkStats>,
     pub video_stats: Arc<video::VideoStats>,
     pub gain: Arc<AtomicU32>,
+    local_mute: Option<audio::OutputMute>,
     pub status: String,
     pub video_settings: Option<Arc<Mutex<video::VideoConfig>>>,
 }
@@ -41,6 +42,7 @@ impl Job {
                 network_stats: Arc::default(),
                 video_stats: Arc::default(),
                 gain: Arc::new(AtomicU32::new(gain.to_bits())),
+                local_mute: None,
                 status: "Đang khởi tạo…".into(),
                 video_settings: None,
             },
@@ -191,6 +193,7 @@ impl Job {
                 job.status = "Đang chờ/nhận tiếng laptop; xem bộ đếm gói nhận.".into();
             }
             Role::Secondary => {
+                job.set_local_mute(config.mute_local_on_send)?;
                 let stats = job.audio_stats.clone();
                 if config.audio_source == AudioSource::System {
                     let exclude = config.exclude_obs;
@@ -260,7 +263,24 @@ impl Job {
         Ok(job)
     }
 
+    pub fn set_local_mute(&mut self, enabled: bool) -> Result<(), String> {
+        if enabled && self.local_mute.is_none() {
+            self.local_mute = Some(audio::OutputMute::new()?);
+        } else if !enabled {
+            if let Some(mute) = self.local_mute.as_mut() {
+                mute.restore()?;
+            }
+            self.local_mute = None;
+        }
+        Ok(())
+    }
+
     pub fn poll(&mut self) {
+        if self.is_stopping() {
+            if let Err(error) = self.set_local_mute(false) {
+                self.failure.get_or_insert(error);
+            }
+        }
         loop {
             match self.events.try_recv() {
                 Ok(Event::Failed(error)) => {
@@ -303,8 +323,12 @@ impl Job {
         self.workers.iter().all(JoinHandle::is_finished)
     }
     pub fn set_gain(&self, gain: f32) {
-        self.gain
-            .store(gain.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        let gain = if gain.is_finite() {
+            gain.clamp(0.0, crate::config::MAX_AUDIO_GAIN)
+        } else {
+            1.0
+        };
+        self.gain.store(gain.to_bits(), Ordering::Relaxed);
     }
 }
 
@@ -330,9 +354,16 @@ mod tests {
         assert_eq!(job.status, "capture failed");
     }
     #[test]
-    fn gain_control_clamps_to_unit_interval() {
+    fn gain_control_supports_boost_and_rejects_invalid_values() {
         let (job, _) = Job::new(1.0);
-        job.set_gain(3.0);
+        job.set_gain(2.5);
+        assert_eq!(f32::from_bits(job.gain.load(Ordering::Relaxed)), 2.5);
+        job.set_gain(4.0);
+        assert_eq!(
+            f32::from_bits(job.gain.load(Ordering::Relaxed)),
+            crate::config::MAX_AUDIO_GAIN
+        );
+        job.set_gain(f32::NAN);
         assert_eq!(f32::from_bits(job.gain.load(Ordering::Relaxed)), 1.0);
         job.set_gain(-1.0);
         assert_eq!(f32::from_bits(job.gain.load(Ordering::Relaxed)), 0.0);

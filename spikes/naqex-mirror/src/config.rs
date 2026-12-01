@@ -1,3 +1,5 @@
+pub const MAX_AUDIO_GAIN: f32 = 3.0;
+
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -154,6 +156,8 @@ pub struct Config {
     pub audio_source: AudioSource,
     pub return_apps: Vec<String>,
     pub exclude_obs: bool,
+    pub mute_local_on_send: bool,
+    pub preview_enabled: bool,
     pub obs_source: String,
     pub obs_fullscreen: bool,
     pub obs_quality: String,
@@ -195,6 +199,8 @@ impl Default for Config {
             audio_source: AudioSource::Single,
             return_apps: Vec::new(),
             exclude_obs: true,
+            mute_local_on_send: false,
+            preview_enabled: false,
             obs_source: String::new(),
             obs_fullscreen: false,
             obs_quality: "keep".into(),
@@ -253,8 +259,8 @@ impl Config {
             return Err("Cách hiển thị không được hỗ trợ.".into());
         }
         for gain in [self.game_gain, self.return_gain] {
-            if !gain.is_finite() || !(0.0..=1.0).contains(&gain) {
-                return Err("Âm lượng phải từ 0 đến 100%.".into());
+            if !gain.is_finite() || !(0.0..=MAX_AUDIO_GAIN).contains(&gain) {
+                return Err("Âm lượng phải từ 0 đến 300%.".into());
             }
         }
         if !(10..=200).contains(&self.jitter_ms) {
@@ -402,6 +408,9 @@ mod tests {
             target_monitor_id: "monitor-target".into(),
             video_enabled: true,
             network_enabled: true,
+            mute_local_on_send: true,
+            preview_enabled: true,
+            return_gain: 2.5,
             return_apps: vec!["test-app.exe".into()],
             source_window: WindowIdentity {
                 image: "app.exe".into(),
@@ -416,6 +425,8 @@ mod tests {
         assert!(saved.video_enabled && saved.network_enabled && saved.resume_on_launch);
         assert_eq!(saved.source_monitor_id, "monitor-source");
         assert_eq!(saved.return_apps, vec!["test-app.exe"]);
+        assert!(saved.preview_enabled && saved.mute_local_on_send);
+        assert_eq!(saved.return_gain, 2.5);
         assert_eq!(saved.source_window.class, "Window");
         assert_eq!(saved.return_process_id, 0);
     }
@@ -483,7 +494,10 @@ mod tests {
             ..Default::default()
         };
         assert!(config.validate().is_err());
-        config.return_gain = 1.0;
+        config.return_gain = MAX_AUDIO_GAIN + 0.01;
+        assert!(config.validate().is_err());
+        config.return_gain = MAX_AUDIO_GAIN;
+        assert!(config.validate().is_ok());
         config.network_peer = config.network_bind.clone();
         assert!(config.network().is_err());
         config.network_peer = "127.0.0.1:48081".into();

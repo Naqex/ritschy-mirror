@@ -83,6 +83,7 @@ const EDGE_BELOW: usize = 147;
 const EDGE_RIGHT: usize = 148;
 const APP_SEARCH: usize = 149;
 const APP_COUNT: usize = 150;
+const MUTE_LOCAL: usize = 151;
 const EDGE_HOME: usize = 210;
 const EDGE_STATUS: usize = 311;
 const PREVIEW_HOST: usize = 310;
@@ -349,7 +350,7 @@ fn gain(hwnd: HWND, id: usize) -> f32 {
     unsafe {
         SendMessageW(control(hwnd, id), TBM_GETPOS, WPARAM(0), LPARAM(0))
             .0
-            .clamp(0, 100) as f32
+            .clamp(0, (config::MAX_AUDIO_GAIN * 100.0) as isize) as f32
             / 100.0
     }
 }
@@ -689,7 +690,7 @@ impl State {
                 control(self.hwnd, id),
                 TBM_SETRANGE,
                 WPARAM(0),
-                LPARAM(100 << 16),
+                LPARAM(((config::MAX_AUDIO_GAIN * 100.0) as isize) << 16),
             );
             SendMessageW(
                 control(self.hwnd, id),
@@ -945,6 +946,17 @@ impl State {
             "Loại âm thanh OBS khi gửi toàn máy",
             WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
             [176, 100, 616, 28],
+            true,
+            Font::Body,
+        )?;
+        self.item(
+            MUTE_LOCAL,
+            Some(Page::Audio),
+            Visibility::Secondary,
+            w!("BUTTON"),
+            "Tắt tiếng máy phụ khi gửi",
+            WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+            [176, 206, 616, 28],
             true,
             Font::Body,
         )?;
@@ -1208,7 +1220,7 @@ impl State {
             Page::Video,
             Visibility::Secondary,
             PREVIEW,
-            "Mở xem trước OBS",
+            "Mở xem trước",
             48,
             220,
         )?;
@@ -1339,6 +1351,7 @@ impl State {
         select(self.hwnd, AUDIO_MODE, self.config.audio_source as usize);
         check(self.hwnd, RESTORE, self.config.resume_on_launch);
         check(self.hwnd, EXCLUDE_OBS, self.config.exclude_obs);
+        check(self.hwnd, MUTE_LOCAL, self.config.mute_local_on_send);
         check(self.hwnd, OBS_FULLSCREEN, self.config.obs_fullscreen);
         check(self.hwnd, CURSOR, self.config.image.show_cursor);
         check(self.hwnd, EDGE_ON, self.config.edges.enabled);
@@ -1936,6 +1949,7 @@ impl State {
         self.config.close_to_tray = index(self.hwnd, CLOSE) == Some(0);
         self.config.resume_on_launch = checked(self.hwnd, RESTORE);
         self.config.exclude_obs = checked(self.hwnd, EXCLUDE_OBS);
+        self.config.mute_local_on_send = checked(self.hwnd, MUTE_LOCAL);
         self.config.obs_source = picked(self.hwnd, OBS_SOURCE)
             .and_then(|i| self.obs_sources.get(i))
             .cloned()
@@ -2060,6 +2074,20 @@ impl State {
             self.schedule_save();
             return Ok(());
         }
+        if id == MUTE_LOCAL && notification == BN_CLICKED {
+            let enabled = checked(self.hwnd, MUTE_LOCAL);
+            if self.config.role == Role::Secondary {
+                if let Some(job) = self.network.as_mut() {
+                    if let Err(error) = job.set_local_mute(enabled) {
+                        check(self.hwnd, MUTE_LOCAL, self.config.mute_local_on_send);
+                        return Err(error);
+                    }
+                }
+            }
+            self.config.mute_local_on_send = enabled;
+            self.schedule_save();
+            return Ok(());
+        }
         if id == APP_SEARCH && notification == EN_CHANGE {
             self.read_app_selection();
             self.filter_apps();
@@ -2169,11 +2197,14 @@ impl State {
             }
             PREVIEW => {
                 if self.preview.take().is_some() {
+                    self.config.preview_enabled = false;
+                    self.schedule_save();
                     self.note = "Đã dừng xem trước".into();
                     return Ok(());
                 }
                 if self.obs_task.is_none() {
                     self.read()?;
+                    self.config.preview_enabled = true;
                     self.schedule_save();
                     let source = self.config.obs_source.clone();
                     let quality = self.config.obs_quality.clone();
@@ -2278,6 +2309,18 @@ impl State {
             job.set_gain(received);
         }
     }
+    fn secondary_audio_y(&self, id: usize) -> i32 {
+        let top = match self.config.audio_source {
+            AudioSource::Multiple => 420,
+            AudioSource::Single => 206,
+            AudioSource::System => 154,
+        };
+        top + match id {
+            NETWORK => 52,
+            LAN_STATE => 60,
+            _ => 0,
+        }
+    }
     fn reveal_focus(&mut self) {
         let focus = unsafe { GetFocus() };
         let Some(item) = self
@@ -2292,12 +2335,10 @@ impl State {
             let _ = GetClientRect(self.pane, &mut pane);
         }
         let mut top = item.bounds[1];
-        if self.config.role == Role::Secondary && matches!(item.id, NETWORK | LAN_STATE) {
-            top = match self.config.audio_source {
-                AudioSource::Multiple => 420,
-                AudioSource::Single => 206,
-                AudioSource::System => 154,
-            };
+        if self.config.role == Role::Secondary
+            && matches!(item.id, MUTE_LOCAL | NETWORK | LAN_STATE)
+        {
+            top = self.secondary_audio_y(item.id);
         }
         let bottom = top + item.bounds[3];
         let height = self.unscale(pane.bottom);
@@ -2348,13 +2389,10 @@ impl State {
                     } else {
                         i.bounds[1] + i.bounds[3] + 24
                     }
-                } else if self.config.role == Role::Secondary && matches!(i.id, NETWORK | LAN_STATE)
+                } else if self.config.role == Role::Secondary
+                    && matches!(i.id, MUTE_LOCAL | NETWORK | LAN_STATE)
                 {
-                    match self.config.audio_source {
-                        AudioSource::Multiple => 480,
-                        AudioSource::Single => 266,
-                        AudioSource::System => 214,
-                    }
+                    self.secondary_audio_y(i.id) + i.bounds[3] + 24
                 } else {
                     i.bounds[1] + i.bounds[3] + 24
                 }
@@ -2423,12 +2461,10 @@ impl State {
                 if matches!(item.id, GAME_PERCENT | RETURN_PERCENT) {
                     x = inner - 60;
                 }
-                if self.config.role == Role::Secondary && matches!(item.id, NETWORK | LAN_STATE) {
-                    y = match self.config.audio_source {
-                        AudioSource::Multiple => 420,
-                        AudioSource::Single => 206,
-                        AudioSource::System => 154,
-                    } + if item.id == LAN_STATE { 8 } else { 0 };
+                if self.config.role == Role::Secondary
+                    && matches!(item.id, MUTE_LOCAL | NETWORK | LAN_STATE)
+                {
+                    y = self.secondary_audio_y(item.id);
                 }
                 if self.config.role == Role::Secondary {
                     if item.id == EDGE_STATUS {
@@ -2624,8 +2660,10 @@ impl State {
             PREVIEW,
             if self.preview.is_some() {
                 "Dừng xem trước"
+            } else if self.obs_task.is_some() {
+                "Đang mở…"
             } else {
-                "Mở xem trước OBS"
+                "Mở xem trước"
             },
         );
         for (id, job, start, stop, state) in [
@@ -3057,8 +3095,29 @@ impl State {
         self.smoke = false;
         let result = (|| {
             set_text(self.hwnd, GAMMA, "1.15");
+            unsafe {
+                SendMessageW(
+                    control(self.hwnd, RETURN_GAIN),
+                    TBM_SETPOS,
+                    WPARAM(1),
+                    LPARAM(250),
+                );
+            }
+            self.config.preview_enabled = true;
+            check(self.hwnd, MUTE_LOCAL, true);
             self.flush_save()?;
             let saved = Config::load(&path)?;
+            if (saved.return_gain - 2.5).abs() > 0.0001
+                || !saved.preview_enabled
+                || !saved.mute_local_on_send
+            {
+                return Err("Chưa tự lưu âm lượng tăng, xem trước hoặc tắt tiếng máy phụ.".into());
+            }
+            self.config.preview_enabled = false;
+            self.flush_save()?;
+            if Config::load(&path)?.preview_enabled {
+                return Err("Chưa lưu trạng thái dừng xem trước.".into());
+            }
             if (saved.image.gamma - 1.15).abs() > 0.0001 {
                 return Err("Tự lưu gamma chưa chính xác.".into());
             }
@@ -3078,6 +3137,15 @@ impl State {
         self.last_saved = old_saved;
         self.startup_synced = old_startup;
         check(self.hwnd, STARTUP, old_check);
+        check(self.hwnd, MUTE_LOCAL, self.config.mute_local_on_send);
+        unsafe {
+            SendMessageW(
+                control(self.hwnd, RETURN_GAIN),
+                TBM_SETPOS,
+                WPARAM(1),
+                LPARAM((self.config.return_gain * 100.0).round() as isize),
+            );
+        }
         self.write_image_controls();
         let _ = std::fs::remove_file(path);
         result
@@ -3559,7 +3627,11 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         bridge: None,
         network: None,
         note: String::new(),
-        error: None,
+        error: if smoke {
+            None
+        } else {
+            audio::recover_output_mute().err()
+        },
         closing: false,
         tray,
         tray_added,
@@ -3592,13 +3664,14 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
     state.startup_synced = state.config.start_with_windows;
     state.last_saved = serde_json::to_vec(&state.config).map_err(|e| e.to_string())?;
     state.layout();
-    if std::env::args().any(|arg| arg == "--preview")
-        && !smoke
-        && state.config.role == Role::Secondary
-    {
-        state.set_page(Page::Video);
-        if let Err(error) = state.command(PREVIEW, BN_CLICKED) {
-            state.error = Some(error);
+    if !smoke && state.config.role == Role::Secondary {
+        if state.config.preview_enabled || std::env::args().any(|arg| arg == "--preview") {
+            state.set_page(Page::Video);
+        }
+        if state.config.preview_enabled && state.config.resume_on_launch {
+            if let Err(error) = state.command(PREVIEW, BN_CLICKED) {
+                state.error = Some(error);
+            }
         }
     }
     let hidden = state.config.start_hidden && tray_added && !force_show && !smoke;
