@@ -25,6 +25,8 @@ use windows::Win32::{
 };
 
 const INSET: i32 = 24;
+// Paused after live handoff caused stuck keys. Keep transport disabled until revalidated.
+pub const AVAILABLE: bool = false;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 enum Side {
     Below,
@@ -541,6 +543,9 @@ pub struct Job {
 }
 impl Job {
     pub fn start(config: Config) -> Result<Self, String> {
+        if !AVAILABLE {
+            return Err("Chuyển biên thử nghiệm đang tạm dừng; dùng MWB như bình thường.".into());
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let reclaim = Arc::new(AtomicBool::new(false));
         let status = Arc::new(Mutex::new("Đang kết nối chuyển chuột…".into()));
@@ -957,6 +962,17 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paused_feature_rejects_saved_enable_without_starting_hooks() {
+        let config = Config {
+            edges: crate::config::EdgeSettings {
+                enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(matches!(Job::start(config),Err(message) if message.contains("tạm dừng")));
+    }
     fn r(x: i32, y: i32, w: i32, h: i32) -> RECT {
         RECT {
             left: x,

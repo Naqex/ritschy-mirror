@@ -4,8 +4,10 @@ Updated: 2026-12-01. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN and the existing shared
 capture-card/Dell passthrough. Four GPU outputs are occupied. No Computer Use.
 
-The current native source version is0.5.0 with experimental per-monitor mouse edges
-backed by MWB, off by default and awaiting two-machine acceptance. It retains
+The current native source version is0.5.1. The owner paused the experimental
+per-monitor MWB edges after keyboard problems in the live trial. The controls
+are hidden and the worker cannot start, even from saved enabled state. Standard
+MWB is restored. It retains
 automatic saving/restoration, image controls,
 multi-app/system audio and embedded OBS preview, alongside Windows startup,
 hidden startup and close-to-tray preferences. It retains the owner-requested direct
@@ -59,6 +61,13 @@ probe cannot complete here; this is not evidence that the card lacks DDC/CI.
 Laptop deployment, UDP handoff/positioning, pointer feel and hardware power tests
 are NOT RUN for this iteration. No laptop polling, firmware, driver, encoder,
 display-mode or broad system configuration changes were made after it shut down.
+
+The subsequent online trial connected SSH, MWB TCP and control UDP, but two-way
+edge acceptance failed and the owner reported keyboard symptoms. Both desktops
+now have custom edges disabled/hidden and standard Easy Mouse restored to1.
+Key-up recovery left Ctrl/Alt/Shift/Win released on both desktops; no UDP48082
+endpoint remained. Other image/audio settings and enabled states were preserved.
+OBS was not restarted/reconfigured during rollback. Live handoff is not accepted.
 
 ## Repository state
 

@@ -8,6 +8,11 @@ dừng chia sẻ input. Đây là tích hợp provider ngoài, không phải eng
 
 ## Chuyển theo từng màn hình — 0.5.0 thử nghiệm
 
+**Tạm dừng từ0.5.1 theo yêu cầu chủ repo:** lượt thử thực tế chưa đạt và gây lỗi
+phím. Các control bị ẩn, worker bị chặn khởi chạy kể cả config cũ đang bật. Đã
+khôi phục Easy Mouse chuẩn trên cả hai máy; chưa tiếp tục debug hay bật lại phần
+này. Mô tả dưới đây chỉ ghi lại thiết kế thử nghiệm để có thể xem xét sau.
+
 Phần Rust bổ sung việc chọn biên và đặt vị trí con trỏ; MWB tiếp tục truyền chuột,
 phím qua kết nối đã ghép. Cấu hình này hiện **tắt**, chờ kiểm tra hai máy vì laptop
 đã tắt. Đã có code và kiểm tra cục bộ, chưa có nghiệm thu chuyển chuột thực tế.

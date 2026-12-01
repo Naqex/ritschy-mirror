@@ -419,6 +419,14 @@ impl State {
             || self.edges.is_some()
     }
     fn visible(&self, item: &Item) -> bool {
+        if !edges::AVAILABLE
+            && matches!(
+                item.id,
+                EDGE_ON | EDGE_BELOW | EDGE_RIGHT | EDGE_STATUS | EDGE_HOME
+            )
+        {
+            return false;
+        }
         if item.page.is_some_and(|page| page != self.page) {
             return false;
         }
@@ -2477,7 +2485,7 @@ impl State {
             self.hwnd,
             EDGE_STATUS,
             &self.edges.as_ref().map(|e| e.status()).unwrap_or_else(|| {
-                if self.config.edges.enabled {
+                if edges::AVAILABLE && self.config.edges.enabled {
                     "Chưa hoạt động; kiểm tra lỗi".into()
                 } else {
                     "Đã tắt".into()
@@ -3250,6 +3258,9 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     let mut config = Config::load(&path)?;
+    if !edges::AVAILABLE {
+        config.edges.enabled = false;
+    }
     if !smoke {
         config.start_with_windows = startup::command()?.is_some();
     }

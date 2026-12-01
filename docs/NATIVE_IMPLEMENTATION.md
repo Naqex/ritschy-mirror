@@ -1,5 +1,36 @@
 # Native prototype implementation and verification
 
+## Version0.5.1 — pause monitor-edge experiment
+
+The online two-PC trial did not pass acceptance. SSH, MWB TCP and the coordination
+UDP channel connected, but the owner reported sticking/wrong return positions and
+keyboard problems. Seeing the laptop cursor and successful position API calls did
+not establish correct user behavior. An investigation also found that MWB's pinned
+settings watcher listens for LastWrite/Changed rather than replacement/rename;
+the attempted reload fix and shortcut-sync diagnostics are not kept active.
+
+At the owner's request the monitor-edge experiment is paused, its controls hidden
+and Job::start blocked. UI startup clears its enabled state even when an older
+config requested it. This prevents restoring the custom input hook/channel after
+relaunch; capture, audio, OBS integration and standard MWB remain available.
+The pre-investigation engine is preserved as dormant code for later review.
+
+Both desktops had their native edge workers stopped and MWB restarted with the
+previous standard Easy Mouse=1. Recovery sent key-up events for the modifiers and
+F1/F2 while MWB was stopped so it could not swallow or forward those releases.
+Both desktops reported Ctrl/Alt/Shift/Win released afterward. Native UI and MWB
+were responding, and no UDP48082 endpoint remained. Existing image/audio settings
+and desired states were preserved. OBS was not restarted/reconfigured in rollback.
+Temporary deployment tasks and trial rollback journals are cleaned up; private
+configuration/backups remain ignored. No CUA was used.
+
+Verification: focused regression confirmed a saved enabled configuration cannot
+start the paused worker. Release build passed (26.06s); binary1143296bytes, SHA256
+`A5D50C2E9EFC976383446DCBEC3ED3528006C64EE7A2F33DA4C10212486FF61A`.
+Both deployed files match that hash. No broad suite or further edge trial was run.
+Keyboard usability confirmation remains separate from the observed released-key
+state; the owner was asked to verify normal typing after recovery.
+
 ## Version 0.5.0 — experimental monitor edges
 
 Owner authorized the monitor-edge extension while retaining MWB for input
