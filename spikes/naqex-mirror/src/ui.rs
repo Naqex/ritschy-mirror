@@ -81,6 +81,8 @@ const CURSOR: usize = 145;
 const EDGE_ON: usize = 146;
 const EDGE_BELOW: usize = 147;
 const EDGE_RIGHT: usize = 148;
+const APP_SEARCH: usize = 149;
+const APP_COUNT: usize = 150;
 const EDGE_HOME: usize = 210;
 const EDGE_STATUS: usize = 311;
 const PREVIEW_HOST: usize = 310;
@@ -197,6 +199,7 @@ enum Visibility {
     All,
     Main,
     Secondary,
+    Apps,
     SingleApp,
     MultipleApps,
     SystemAudio,
@@ -250,6 +253,7 @@ struct State {
     smoke_step: usize,
     next_label: usize,
     app_images: Vec<String>,
+    app_rows: Vec<usize>,
     obs_sources: Vec<String>,
     pending_save: Option<Instant>,
     last_saved: Vec<u8>,
@@ -434,6 +438,10 @@ impl State {
             Visibility::All => true,
             Visibility::Main => self.config.role == Role::Gaming,
             Visibility::Secondary => self.config.role == Role::Secondary,
+            Visibility::Apps => {
+                self.config.role == Role::Secondary
+                    && self.config.audio_source != AudioSource::System
+            }
             Visibility::SingleApp => {
                 self.config.role == Role::Secondary
                     && self.config.audio_source == AudioSource::Single
@@ -894,7 +902,16 @@ impl State {
             "Nguồn âm thanh",
             48,
         )?;
-        self.combo(Page::Audio, Visibility::SingleApp, APP, "Ứng dụng", 100)?;
+        self.row(
+            Page::Audio,
+            Visibility::Apps,
+            APP_SEARCH,
+            "Tìm ứng dụng",
+            100,
+            w!("EDIT"),
+            WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+        )?;
+        self.combo(Page::Audio, Visibility::SingleApp, APP, "Ứng dụng", 152)?;
         self.item(
             APP_MULTI,
             Some(Page::Audio),
@@ -905,7 +922,18 @@ impl State {
                 | WS_BORDER
                 | WS_VSCROLL
                 | WINDOW_STYLE((LBS_MULTIPLESEL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32),
-            [176, 100, 616, 160],
+            [176, 152, 616, 208],
+            true,
+            Font::Body,
+        )?;
+        self.item(
+            APP_COUNT,
+            Some(Page::Audio),
+            Visibility::MultipleApps,
+            w!("STATIC"),
+            "",
+            WINDOW_STYLE(0),
+            [176, 372, 616, 24],
             true,
             Font::Body,
         )?;
@@ -1677,54 +1705,56 @@ impl State {
         self.apps.clear();
         self.app_images.clear();
         let processes = crate::processes::list()?;
+        let mut catalog = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let images_by_pid: std::collections::HashMap<_, _> =
+            processes.iter().map(|p| (p.pid, p.image.clone())).collect();
         for process in processes {
-            if self.app_images.contains(&process.image)
+            if !seen.insert(process.image.clone())
                 || config::validate_audio_process(process.pid).is_err()
             {
                 continue;
             }
-            let name = process
-                .image
-                .rsplit('\\')
-                .next()
-                .unwrap_or(&process.image)
-                .to_string();
-            self.app_images.push(process.image);
-            self.apps.push((process.pid, name));
+            let window = self
+                .windows
+                .iter()
+                .find(|v| images_by_pid.get(&v.0) == Some(&process.image));
+            let title = window.map(|v| v.1.as_str());
+            let name = crate::processes::application_name(&process.image);
+            let executable = process.image.rsplit('\\').next().unwrap_or(&process.image);
+            let label = match title {
+                Some(title) => format!(
+                    "{name} · {executable} · {}",
+                    title.chars().take(70).collect::<String>()
+                ),
+                None => format!("{name} · {executable}"),
+            };
+            catalog.push((
+                title.is_none(),
+                name.to_lowercase(),
+                window.map_or(process.pid, |v| v.0),
+                label,
+                process.image,
+            ));
         }
         for image in &self.config.return_apps {
-            if !self.app_images.contains(image) {
-                self.app_images.push(image.clone());
-                self.apps.push((
+            if !catalog.iter().any(|v| &v.4 == image) {
+                let name = crate::processes::application_name(image);
+                catalog.push((
+                    true,
+                    name.to_lowercase(),
                     0,
-                    format!("{} · Chưa chạy", image.rsplit('\\').next().unwrap_or(image)),
+                    format!("{name} · Chưa chạy"),
+                    image.clone(),
                 ));
             }
         }
-        choices(
-            self.hwnd,
-            APP,
-            "Chọn ứng dụng",
-            &self.apps.iter().map(|v| v.1.clone()).collect::<Vec<_>>(),
-            self.app_images
-                .iter()
-                .position(|v| self.config.return_apps.first() == Some(v)),
-        );
-        unsafe {
-            let list = control(self.hwnd, APP_MULTI);
-            SendMessageW(list, LB_RESETCONTENT, WPARAM(0), LPARAM(0));
-            for (i, ((_, label), image)) in self.apps.iter().zip(&self.app_images).enumerate() {
-                SendMessageW(
-                    list,
-                    LB_ADDSTRING,
-                    WPARAM(0),
-                    LPARAM(wide(label).as_ptr() as isize),
-                );
-                if self.config.return_apps.contains(image) {
-                    SendMessageW(list, LB_SETSEL, WPARAM(1), LPARAM(i as isize));
-                }
-            }
+        catalog.sort_by(|a, b| (&a.0, &a.1, &a.4).cmp(&(&b.0, &b.1, &b.4)));
+        for (_, _, pid, label, image) in catalog {
+            self.apps.push((pid, label));
+            self.app_images.push(image);
         }
+        self.filter_apps();
         self.obs_sources = obs::sources();
         choices(
             self.hwnd,
@@ -1738,6 +1768,107 @@ impl State {
         self.source_windows();
         self.layout();
         Ok(())
+    }
+    fn read_app_selection(&mut self) {
+        match self.config.audio_source {
+            AudioSource::Single => {
+                if let Some(i) = picked(self.hwnd, APP).and_then(|row| self.app_rows.get(row)) {
+                    self.config.return_process_id = self.apps[*i].0;
+                    self.config.return_apps = vec![self.app_images[*i].clone()];
+                }
+            }
+            AudioSource::Multiple => {
+                for (row, i) in self.app_rows.iter().enumerate() {
+                    let image = &self.app_images[*i];
+                    let selected = unsafe {
+                        SendMessageW(
+                            control(self.hwnd, APP_MULTI),
+                            LB_GETSEL,
+                            WPARAM(row),
+                            LPARAM(0),
+                        )
+                        .0 > 0
+                    };
+                    if selected {
+                        if !self.config.return_apps.contains(image) {
+                            self.config.return_apps.push(image.clone());
+                        }
+                    } else {
+                        self.config.return_apps.retain(|v| v != image);
+                    }
+                }
+                self.config.return_process_id = 0;
+            }
+            AudioSource::System => self.config.return_process_id = 0,
+        }
+        set_text(
+            self.hwnd,
+            APP_COUNT,
+            &format!("Đã chọn {} ứng dụng", self.config.return_apps.len()),
+        );
+    }
+    fn filter_apps(&mut self) {
+        let query = text(self.hwnd, APP_SEARCH).trim().to_lowercase();
+        self.app_rows = self
+            .apps
+            .iter()
+            .enumerate()
+            .filter(|(i, app)| {
+                app.1.to_lowercase().contains(&query) || self.app_images[*i].contains(&query)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let selected = self
+            .app_rows
+            .iter()
+            .position(|i| self.config.return_apps.first() == Some(&self.app_images[*i]));
+        let current = self
+            .app_images
+            .iter()
+            .position(|image| self.config.return_apps.first() == Some(image));
+        let prompt = if selected.is_none() {
+            current.map(|i| format!("Đã chọn: {}", self.apps[i].1))
+        } else {
+            None
+        };
+        choices(
+            self.hwnd,
+            APP,
+            prompt.as_deref().unwrap_or(if self.app_rows.is_empty() {
+                "Không tìm thấy ứng dụng"
+            } else {
+                "Chọn ứng dụng"
+            }),
+            &self
+                .app_rows
+                .iter()
+                .map(|i| self.apps[*i].1.clone())
+                .collect::<Vec<_>>(),
+            selected,
+        );
+        unsafe {
+            let list = control(self.hwnd, APP_MULTI);
+            SendMessageW(list, WM_SETREDRAW, WPARAM(0), LPARAM(0));
+            SendMessageW(list, LB_RESETCONTENT, WPARAM(0), LPARAM(0));
+            for (row, i) in self.app_rows.iter().enumerate() {
+                SendMessageW(
+                    list,
+                    LB_ADDSTRING,
+                    WPARAM(0),
+                    LPARAM(wide(&self.apps[*i].1).as_ptr() as isize),
+                );
+                if self.config.return_apps.contains(&self.app_images[*i]) {
+                    SendMessageW(list, LB_SETSEL, WPARAM(1), LPARAM(row as isize));
+                }
+            }
+            SendMessageW(list, WM_SETREDRAW, WPARAM(1), LPARAM(0));
+            let _ = InvalidateRect(list, None, true);
+        }
+        set_text(
+            self.hwnd,
+            APP_COUNT,
+            &format!("Đã chọn {} ứng dụng", self.config.return_apps.len()),
+        );
     }
     fn read(&mut self) -> Result<(), String> {
         let previous = self.config.clone();
@@ -1779,35 +1910,7 @@ impl State {
         if let Some(display) = picked(self.hwnd, TARGET).and_then(|i| self.displays.get(i)) {
             self.config.target_monitor_id = display.stable_id.clone();
         }
-        match self.config.audio_source {
-            AudioSource::Single => {
-                if let Some(i) = picked(self.hwnd, APP) {
-                    self.config.return_process_id = self.apps.get(i).map(|v| v.0).unwrap_or(0);
-                    self.config.return_apps = self.app_images.get(i).cloned().into_iter().collect();
-                }
-            }
-            AudioSource::Multiple => {
-                self.config.return_apps = self
-                    .app_images
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| unsafe {
-                        SendMessageW(
-                            control(self.hwnd, APP_MULTI),
-                            LB_GETSEL,
-                            WPARAM(*i),
-                            LPARAM(0),
-                        )
-                        .0 > 0
-                    })
-                    .map(|(_, image)| image.clone())
-                    .collect();
-                self.config.return_process_id = 0;
-            }
-            AudioSource::System => {
-                self.config.return_process_id = 0;
-            }
-        }
+        self.read_app_selection();
         self.config.fps = match index(self.hwnd, FPS) {
             Some(0) => 30,
             Some(2) => 120,
@@ -1957,12 +2060,24 @@ impl State {
             self.schedule_save();
             return Ok(());
         }
+        if id == APP_SEARCH && notification == EN_CHANGE {
+            self.read_app_selection();
+            self.filter_apps();
+            return Ok(());
+        }
+        if id == APP_MULTI && notification == LBN_SELCHANGE {
+            self.read_app_selection();
+            self.schedule_save();
+            return Ok(());
+        }
         if id == AUDIO_MODE && notification == CBN_SELCHANGE {
+            self.read_app_selection();
             self.config.audio_source = match index(self.hwnd, AUDIO_MODE) {
                 Some(1) => AudioSource::Multiple,
                 Some(2) => AudioSource::System,
                 _ => AudioSource::Single,
             };
+            self.filter_apps();
             self.schedule_save();
             self.layout();
             return Ok(());
@@ -2029,7 +2144,13 @@ impl State {
             if id == LISTEN && picked(self.hwnd, LISTEN).is_none() {
                 self.config.listening_device.clear();
             }
-            if id == APP && picked(self.hwnd, APP).is_none() {
+            if id == APP
+                && picked(self.hwnd, APP).is_none()
+                && self
+                    .app_rows
+                    .iter()
+                    .any(|i| self.config.return_apps.first() == Some(&self.app_images[*i]))
+            {
                 self.config.return_apps.clear();
                 self.config.return_process_id = 0;
             }
@@ -2172,10 +2293,10 @@ impl State {
         }
         let mut top = item.bounds[1];
         if self.config.role == Role::Secondary && matches!(item.id, NETWORK | LAN_STATE) {
-            top = if self.config.audio_source == AudioSource::Multiple {
-                320
-            } else {
-                154
+            top = match self.config.audio_source {
+                AudioSource::Multiple => 420,
+                AudioSource::Single => 206,
+                AudioSource::System => 154,
             };
         }
         let bottom = top + item.bounds[3];
@@ -2229,10 +2350,10 @@ impl State {
                     }
                 } else if self.config.role == Role::Secondary && matches!(i.id, NETWORK | LAN_STATE)
                 {
-                    if self.config.audio_source == AudioSource::Multiple {
-                        380
-                    } else {
-                        214
+                    match self.config.audio_source {
+                        AudioSource::Multiple => 480,
+                        AudioSource::Single => 266,
+                        AudioSource::System => 214,
                     }
                 } else {
                     i.bounds[1] + i.bounds[3] + 24
@@ -2303,10 +2424,10 @@ impl State {
                     x = inner - 60;
                 }
                 if self.config.role == Role::Secondary && matches!(item.id, NETWORK | LAN_STATE) {
-                    y = if self.config.audio_source == AudioSource::Multiple {
-                        320
-                    } else {
-                        154
+                    y = match self.config.audio_source {
+                        AudioSource::Multiple => 420,
+                        AudioSource::Single => 206,
+                        AudioSource::System => 154,
                     } + if item.id == LAN_STATE { 8 } else { 0 };
                 }
                 if self.config.role == Role::Secondary {
@@ -2565,6 +2686,7 @@ impl State {
             (LAYOUT, true),
             (HDMI, self.bridge.is_none()),
             (LISTEN, self.bridge.is_none() && self.network.is_none()),
+            (APP_SEARCH, self.network.is_none()),
             (APP, self.network.is_none()),
             (APP_MULTI, self.network.is_none()),
             (AUDIO_MODE, self.network.is_none()),
@@ -2792,6 +2914,7 @@ impl State {
             }
             1 => {
                 self.autosave_smoke()?;
+                self.app_picker_smoke()?;
                 for mode in [
                     CaptureMode::Window,
                     CaptureMode::Fullscreen,
@@ -2854,6 +2977,71 @@ impl State {
             _ => {}
         }
         self.smoke_step += 1;
+        Ok(())
+    }
+    fn app_picker_smoke(&mut self) -> Result<(), String> {
+        let config = self.config.clone();
+        let apps = std::mem::replace(
+            &mut self.apps,
+            vec![
+                (1, "Discord · discord.exe".into()),
+                (2, "Microsoft Edge · msedge.exe".into()),
+            ],
+        );
+        let images = std::mem::replace(
+            &mut self.app_images,
+            vec!["discord.exe".into(), "msedge.exe".into()],
+        );
+        let query = text(self.hwnd, APP_SEARCH);
+        let result: Result<(), String> = (|| {
+            self.config.audio_source = AudioSource::Multiple;
+            self.config.return_apps = self.app_images.clone();
+            set_text(self.hwnd, APP_SEARCH, "EDGE");
+            self.filter_apps();
+            self.read_app_selection();
+            if self.app_rows != [1] || self.config.return_apps.len() != 2 {
+                return Err("Lọc ứng dụng làm mất lựa chọn đang ẩn.".into());
+            }
+            unsafe {
+                SendMessageW(
+                    control(self.hwnd, APP_MULTI),
+                    LB_SETSEL,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+            self.read_app_selection();
+            if self.config.return_apps != ["discord.exe"] {
+                return Err("Bỏ chọn sai ứng dụng sau khi lọc.".into());
+            }
+            self.config.audio_source = AudioSource::Single;
+            self.filter_apps();
+            self.read_app_selection();
+            if self.config.return_apps != ["discord.exe"] {
+                return Err("Lọc mất ứng dụng đơn đã chọn.".into());
+            }
+            select(self.hwnd, APP, 1);
+            self.read_app_selection();
+            if self.config.return_apps != ["msedge.exe"] || self.config.return_process_id != 2 {
+                return Err("Chỉ số ứng dụng sau khi lọc bị sai.".into());
+            }
+            set_text(self.hwnd, APP_SEARCH, "no-match");
+            self.filter_apps();
+            self.read_app_selection();
+            if !self.app_rows.is_empty() || self.config.return_apps != ["msedge.exe"] {
+                return Err("Tìm không thấy làm mất lựa chọn.".into());
+            }
+            Ok(())
+        })();
+        self.config = config;
+        self.apps = apps;
+        self.app_images = images;
+        set_text(self.hwnd, APP_SEARCH, &query);
+        self.filter_apps();
+        result?;
+        println!(
+            "UI smoke: app search, filtered single/multiple selection and hidden selections passed"
+        );
         Ok(())
     }
     fn autosave_smoke(&mut self) -> Result<(), String> {
@@ -3380,6 +3568,7 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         smoke_step: 0,
         next_label: 1000,
         app_images: Vec::new(),
+        app_rows: Vec::new(),
         obs_sources: Vec::new(),
         pending_save: None,
         last_saved: Vec::new(),

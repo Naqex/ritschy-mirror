@@ -1,10 +1,15 @@
 # Project status — Naqex Mirror
 
-Updated: 2026-12-01. Owner approved executing the Rust/D3D11/WASAPI dual-PC
+Updated: 2026-12-02. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN and the existing shared
 capture-card/Dell passthrough. Four GPU outputs are occupied. No Computer Use.
 
-The current native source version is0.5.2. Return-audio scheduling/burst handling
+The current native source version is 0.5.3. The return-audio application picker
+now shows friendly application names and window titles, prioritizes visible apps,
+and supports search without dropping hidden selections. Release build and UI
+smoke passed on both PCs; the same binary is deployed to each.
+
+Return-audio scheduling/burst handling
 is corrected; a real two-source2007packet trial had0drops/invalid/rebuffers, and
 the owner confirmed clear USB-speaker sound. Embedded OBS preview is restored,
 and the active laptop Simple profile now uses QSV H.264 for streaming/recording.

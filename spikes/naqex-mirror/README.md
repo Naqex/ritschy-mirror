@@ -17,6 +17,9 @@ capture, audio and preview remain available.
 Version 0.5.2 fixes burst/clock pacing in return audio using nonblocking receive
 events and per-worker timers. Display inventory now reports physical pixel sizes
 consistently with capture, including when Windows scaling is enabled.
+Version 0.5.3 makes the return-audio app picker searchable by friendly name,
+window title or executable. Apps with visible windows appear first. Filtering
+preserves hidden selections; multiple-app mode shows the total selected count.
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
 but a saved 0.5.0 config should not be reopened using an older executable. Keep

@@ -1,5 +1,31 @@
 # Native prototype implementation and verification
 
+## Version 0.5.3 — searchable audio application picker, 2026-12-02
+
+The old return-audio selector listed deduplicated executable filenames from all
+accessible processes. It now reads FileDescription/ProductName from each file's
+Windows version resource, falling back to the executable stem, and adds a visible
+window title when available. Visible applications sort first, then names
+alphabetically. Background applications remain searchable. No dependency or audio
+worker was added. Metadata is read when the catalog refreshes, not per audio block.
+
+Both single-app and multiple-app modes share a search field matching name, window
+title or executable path. Filtered rows map back to the full catalog; configuration
+still stores executable paths. Searching preserves selections outside the filter,
+and multiple-app mode displays the total selected count. Search text is temporary;
+actual source choices continue to use the existing automatic saving mechanism.
+
+Focused verification: GNU Release build passed (19.82s final incremental build),
+executable 1180160 bytes, SHA256
+`559155D8808D080EF6052501CAE8899997B72390715423E56B6E6E6AC2648FDA`.
+UI smoke passed on both PCs, including case-insensitive filtering, correct filtered
+single-app PID/path, deselecting a visible multiple-app row while retaining hidden
+choices, no-match selection retention, and existing wheel/scroll/layout/tray checks.
+The identical binary was deployed on both PCs; the laptop reported embedded preview
+parent verification and visibility. No new end-to-end audio test, benchmark, reboot
+or owner visual acceptance was performed for this picker change. Audio transport,
+OBS configuration and paused custom MWB edges were not changed.
+
 ## Version0.5.2 — audio pacing and receiver completion
 
 Scope: complete the return-audio fix and restore the receiver preview/profile.
