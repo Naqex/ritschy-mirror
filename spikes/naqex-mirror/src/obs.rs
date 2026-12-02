@@ -19,17 +19,17 @@ pub struct PreviewResult {
     pub note: String,
     pub window: Option<usize>,
 }
-fn projector_windows(pid: u32) -> Vec<usize> {
+fn projector_windows(pids: &[u32]) -> Vec<usize> {
     unsafe extern "system" fn collect(hwnd: HWND, param: LPARAM) -> BOOL {
-        let (wanted, items) = &mut *(param.0 as *mut (u32, Vec<usize>));
+        let (wanted, items) = &mut *(param.0 as *mut (&[u32], Vec<usize>));
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == *wanted && IsWindowVisible(hwnd).as_bool() {
+        if wanted.contains(&pid) && IsWindowVisible(hwnd).as_bool() {
             items.push(hwnd.0 as usize);
         }
         true.into()
     }
-    let mut result = (pid, Vec::new());
+    let mut result = (pids, Vec::new());
     unsafe {
         let _ = EnumWindows(Some(collect), LPARAM(&mut result as *mut _ as isize));
     }
@@ -40,6 +40,13 @@ pub struct EmbeddedPreview {
     pid: u32,
 }
 impl EmbeddedPreview {
+    pub fn is_alive(&self) -> bool {
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(self.window, Some(&mut pid));
+        }
+        pid == self.pid && unsafe { IsWindow(self.window) }.as_bool()
+    }
     pub fn attach(raw: usize, host: HWND) -> Result<Self, String> {
         unsafe {
             let window = HWND(raw as *mut _);
@@ -566,13 +573,16 @@ pub fn preview(
     }
     let monitor = if fullscreen { 0 } else { -1 };
     configure_capture(&client, selected, quality, buffering)?;
-    let obs_pid = crate::processes::list()?
+    let obs_pids: Vec<_> = crate::processes::list()?
         .into_iter()
-        .find(|p| p.image.ends_with("\\obs64.exe"))
-        .ok_or("Không tìm thấy tiến trình OBS.")?
-        .pid;
+        .filter(|p| p.image.ends_with("\\obs64.exe"))
+        .map(|p| p.pid)
+        .collect();
+    if obs_pids.is_empty() {
+        return Err("Không tìm thấy tiến trình OBS.".into());
+    }
     let before = if embedded {
-        projector_windows(obs_pid)
+        projector_windows(&obs_pids)
     } else {
         Vec::new()
     };
@@ -583,7 +593,7 @@ pub fn preview(
     let window = if embedded {
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
-            let found: Vec<_> = projector_windows(obs_pid)
+            let found: Vec<_> = projector_windows(&obs_pids)
                 .into_iter()
                 .filter(|hwnd| !before.contains(hwnd))
                 .collect();

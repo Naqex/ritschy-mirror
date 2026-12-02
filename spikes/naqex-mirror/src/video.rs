@@ -141,6 +141,27 @@ struct DisplayModeGuard {
     original: DEVMODEW,
     applied: DEVMODEW,
 }
+fn unchanged_output_mode(current: &DEVMODEW, applied: &DEVMODEW) -> bool {
+    unsafe {
+        (
+            current.dmPelsWidth,
+            current.dmPelsHeight,
+            current.dmDisplayFrequency,
+            current.dmBitsPerPel,
+            current.Anonymous2.dmDisplayFlags,
+            current.Anonymous1.Anonymous2.dmDisplayOrientation,
+            current.Anonymous1.Anonymous2.dmDisplayFixedOutput,
+        ) == (
+            applied.dmPelsWidth,
+            applied.dmPelsHeight,
+            applied.dmDisplayFrequency,
+            applied.dmBitsPerPel,
+            applied.Anonymous2.dmDisplayFlags,
+            applied.Anonymous1.Anonymous2.dmDisplayOrientation,
+            applied.Anonymous1.Anonymous2.dmDisplayFixedOutput,
+        )
+    }
+}
 impl DisplayModeGuard {
     fn apply(name: &str, resolution: &str) -> Result<Option<Self>, String> {
         if resolution == "native" {
@@ -197,21 +218,19 @@ impl Drop for DisplayModeGuard {
             return;
         };
         // Retain a later mode selected by the user or another application.
-        if (
-            current.dmPelsWidth,
-            current.dmPelsHeight,
-            current.dmDisplayFrequency,
-        ) != (
-            self.applied.dmPelsWidth,
-            self.applied.dmPelsHeight,
-            self.applied.dmDisplayFrequency,
-        ) {
+        if !unchanged_output_mode(&current, &self.applied) {
             return;
         }
+        // Restore only what Mirror changed. In particular, never move this
+        // display back over a layout the user edited while mirroring.
+        let mut restore = current;
+        restore.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+        restore.dmPelsWidth = self.original.dmPelsWidth;
+        restore.dmPelsHeight = self.original.dmPelsHeight;
         let result = unsafe {
             ChangeDisplaySettingsExW(
                 windows::core::PCWSTR(self.name.as_ptr()),
-                Some(&self.original),
+                Some(&restore),
                 None,
                 CDS_TYPE(0),
                 None,
@@ -1316,6 +1335,28 @@ fn validate(config: &VideoConfig) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hardening_mode_restore_respects_external_format_changes() {
+        let original = DEVMODEW {
+            dmPelsWidth: 1280,
+            dmPelsHeight: 720,
+            dmDisplayFrequency: 60,
+            dmBitsPerPel: 32,
+            ..Default::default()
+        };
+        let mut current = original;
+        assert!(unchanged_output_mode(&current, &original));
+        current.Anonymous1.Anonymous2.dmPosition.x = 1920;
+        assert!(
+            unchanged_output_mode(&current, &original),
+            "a layout edit can retain the new position while restoring only resolution"
+        );
+        current.dmBitsPerPel = 24;
+        assert!(!unchanged_output_mode(&current, &original));
+        current = original;
+        current.Anonymous1.Anonymous2.dmDisplayOrientation = DMDO_90;
+        assert!(!unchanged_output_mode(&current, &original));
+    }
     #[test]
     fn sdr_preserves_linear_capture_scale() {
         assert_eq!(light(false, 200.0, 1000.0), (1.0, 1.0));

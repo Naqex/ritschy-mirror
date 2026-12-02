@@ -4,7 +4,20 @@ Updated: 2026-12-02. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN and the existing shared
 capture-card/Dell passthrough. Four GPU outputs are occupied. No Computer Use.
 
-The current native source version is 0.5.8. Capture presets are above preview,
+The current native source version is 0.5.9. The hardening pass preserves causal
+worker errors, waits for saved audio apps at startup, limits multi-app mix peaks,
+discards stale source PCM after sender stalls, and preserves remaining mute
+recovery work without overwriting outputs already restored. Configuration I/O is
+bounded and atomic; missing saved OBS sources survive refresh. Preview loss and
+multiple OBS processes are handled, and HDMI teardown restores only resolution
+while retaining later Windows display layout/format changes. Focused evidence
+and explicit remaining limits are in `docs/NATIVE_IMPLEMENTATION.md`.
+Audio transport/mixing now uses scoped MMCSS and the sender's high-resolution
+5ms clock. The final short receiver window had zero drops, concealment,
+rebuffering and playback underruns; this is not multi-hour acceptance. Same final
+executable is deployed on both PCs with saved preferences retained.
+
+The 0.5.8 update puts capture presets above preview,
 explicit input/HDMI resolution and OBS-configured resolution/FPS are shown,
 image filter presets no longer overwrite HDMI FPS, and stopped audio status is
 visible. WGC borderless permission is requested without blocking capture; the

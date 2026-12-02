@@ -1,5 +1,94 @@
 # Native prototype implementation and verification
 
+## Version 0.5.9 — native lifecycle and audio hardening, 2026-12-02
+
+The pass covered the active Rust capture/render, WASAPI, UDP, configuration,
+supervisor and desktop/OBS lifecycle paths. The paused per-monitor input feature
+and preserved upstream application were not changed.
+
+- Worker cancellation is distinguished from a sibling-triggered stop. A source
+  error is retained even if a disconnected sink reports first; an unexpected
+  successful worker exit is now a failure instead of silently stopping the job.
+- Saved app capture can start before that process exists, then wait/rebind using
+  the saved executable identity. Each newly found PID is revalidated. Gaming
+  startup waits for the saved listening endpoint rather than consuming its only
+  startup attempt while that endpoint is unavailable. Device loss during an
+  established session still requires manual restart.
+- Multi-app summation no longer hard-clips samples. The existing linked stereo
+  limiter now also handles the mixer output with instantaneous attack and 50ms
+  release, preserving stereo ratios. Single-app audio and playback gain at or
+  below 100% retain their bypass. No additional audio buffer or codec was added.
+- When sender cadence skips slots, the corresponding source PCM is discarded,
+  including partial/carry blocks, instead of retaining a stale FIFO backlog.
+  This trades that already-late sound for bounded latency. Receive/render queue
+  limits and the UDP packet format remain unchanged. Sender assembly now drains
+  available PCM at each high-resolution 5ms deadline. It no longer depends on a
+  timed channel wait, or wakes separately for input and packet transmission.
+- Sender, receiver and timed multi-app mixer now register with the same scoped
+  Pro Audio MMCSS guard already used by WASAPI workers. Registration is reverted
+  on worker exit; no global timer or process-priority setting is changed.
+  Renderer underrun counters are accumulated once per buffer instead of doing
+  an atomic update per silent sample frame.
+- Partial mute recovery removes successfully restored endpoints from the pending
+  journal. A disconnected endpoint no longer causes a later recovery attempt to
+  overwrite the user's subsequent mute edits on outputs already restored.
+  Remaining entries are atomically rewritten. Windows end-session requests
+  restore mute leases before returning, and State drop cancels all jobs first.
+- Config reads stop at 64KiB + 1; saves enforce the matching size limit before
+  touching the previous file. Temporary names distinguish writer processes and
+  failed saves clean up their temporary file. A configuration that cannot be
+  loaded on next launch cannot replace the previous valid save.
+- Missing saved OBS source names survive refresh/autosave. Projector discovery
+  considers all running OBS processes rather than assuming the first owns the
+  WebSocket connection. A dead embedded preview is cleared and can be reopened.
+  Existing stopped-preview preferences remain stopped after deployment.
+- Stable monitor restoration clears stale GDI display names when the selected
+  identity is absent. HDMI teardown restores only width/height; it retains later
+  display position edits and skips restoration if size, refresh, bit depth,
+  orientation or scan flags changed externally. Forced termination can still
+  leave the temporary mode until Windows/the app resets it.
+
+Focused checks: eight hardening regressions plus five relevant existing checks
+passed (13 distinct tests): source-start waiting/bounded stop, causal error races,
+unexpected exit, partial mute retry, mix limiting, stale PCM skip, config size,
+display-mode comparison, unity/boost limiter, direct sender/loopback UDP shutdown and existing
+supervisor gain/error behavior. Native UI smoke passed on both PCs, including
+missing-source autosave and existing scroll/DPI/tray checks. A 3s real main HDMI
+720p trial presented33frames/69idle checks and restored1080p; WGC permission
+remained Allowed. Embedded receiver preview became alive with two existing OBS
+processes. The final 10s real speech-source sender trial captured478799frames,
+sent2005packets with zero skipped send slots, capture-queue drops or invalid packets.
+Main continued receiving/rendering; this pass did not obtain a new human listening
+confirmation or establish long-run quality.
+
+The extra audio scheduling work followed a concrete diagnostic failure: an
+uninterrupted initial receiver window reported194drops,11rebuffers and228792
+underrun frames, while10pings returned1–3ms with no timeout. Ping does not exclude
+network jitter. After scoped MMCSS priority, a short receiver window had zero
+drops/rebuffers/underruns but14concealed blocks, matching sender skips. After
+replacing the timed channel wait with the high-resolution send deadline, the
+final approximately10s receiver window accepted2018packets with zero drops,
+concealment, rebuffering and underrun frames. A separate approximately10s sender
+window sent2011packets with zero skipped slots. That sender window captured no
+app frames (waiting for the saved app), so it verifies cadence, not audible
+quality. These are short diagnostic observations, not a controlled throughput,
+CPU, latency, Wi-Fi or multi-hour benchmark.
+
+Final Release build completed in36.16s, executable1286656bytes, SHA256
+`38A4C25B884F1AC52BE0E979386C1592640D15CAA7A530D9EC2B2B9E03A8B88F`.
+The same executable is deployed on both PCs and both respond. Laptop source,
+gain, capture, preview, mute and networking preferences were compared with the
+pre-update saved configuration and retained. Preview is stopped as saved; LAN
+audio is enabled. Temporary interactive deployment/test tasks were removed.
+
+The initial strict clippy probe found five existing style lints (manual div-ceil
+in paused edges, chunk syntax, two UI helper argument counts and a collapsible
+if). It was not a successful lint gate and did not establish a correctness
+defect. No unrelated refactor was made to silence those lints. No full suite,
+soak, reboot/logout, physical unplug matrix, game-FPS benchmark or calibrated
+colour comparison was run. Per-endpoint hotplug mute still requires toggling the
+mute option; persistent crash-mode recovery is not implemented.
+
 ## Version 0.5.8 — visible resolution controls and cursor border, 2026-12-02
 
 The secondary capture preset/buffering controls previously followed a large

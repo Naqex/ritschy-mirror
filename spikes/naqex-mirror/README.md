@@ -31,6 +31,9 @@ adds live audio counters plus on-demand `--audio-status` JSON snapshots.
 Version 0.5.8 adds a supported HDMI resolution selector, moves capture presets
 above preview, shows configured resolution, separates HDMI FPS from image filters,
 and requests borderless WGC asynchronously.
+Version 0.5.9 hardens worker failures, startup source waiting, mute recovery,
+config writes and OBS preview lifecycle. Multi-app mixing uses a linked peak
+limiter; sender stalls discard the corresponding old PCM instead of replaying it.
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
 but a saved 0.5.0 config should not be reopened using an older executable. Keep

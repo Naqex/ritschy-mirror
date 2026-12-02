@@ -1519,6 +1519,7 @@ impl State {
             ),
         ] {
             if !identity.is_empty() {
+                current.clear();
                 let found: Vec<_> = self
                     .displays
                     .iter()
@@ -1615,17 +1616,16 @@ impl State {
                             .iter()
                             .any(|d| d.id == self.config.listening_device)
                 }
-                _ => {
-                    self.config.role == Role::Gaming
-                        || self.config.audio_source == AudioSource::System
-                        || self
-                            .app_images
-                            .iter()
-                            .zip(&self.apps)
-                            .any(|(image, (pid, _))| {
-                                *pid != 0 && self.config.return_apps.contains(image)
-                            })
-                }
+                _ => match self.config.role {
+                    Role::Gaming => self
+                        .devices
+                        .iter()
+                        .any(|d| d.id == self.config.listening_device),
+                    Role::Secondary => {
+                        self.config.audio_source == AudioSource::System
+                            || !self.config.return_apps.is_empty()
+                    }
+                },
             };
             if !ready {
                 self.note = "Đang chờ nguồn đã lưu…".into();
@@ -1856,6 +1856,16 @@ impl State {
         self.output_resolution_choices();
         self.obs_info_dirty = true;
         self.obs_sources = obs::sources();
+        self.obs_source_choices();
+        self.source_windows();
+        self.layout();
+        Ok(())
+    }
+    fn obs_source_choices(&mut self) {
+        if !self.config.obs_source.is_empty() && !self.obs_sources.contains(&self.config.obs_source)
+        {
+            self.obs_sources.push(self.config.obs_source.clone());
+        }
         choices(
             self.hwnd,
             OBS_SOURCE,
@@ -1865,9 +1875,6 @@ impl State {
                 .iter()
                 .position(|v| *v == self.config.obs_source),
         );
-        self.source_windows();
-        self.layout();
-        Ok(())
     }
     fn read_app_selection(&mut self) {
         match self.config.audio_source {
@@ -2978,6 +2985,16 @@ impl State {
     fn tick(&mut self) {
         let previous_error = self.error.is_some();
         if self
+            .preview
+            .as_ref()
+            .is_some_and(|preview| !preview.is_alive())
+        {
+            self.preview.take();
+            if !self.closing {
+                self.error = Some("Preview OBS đã đóng. Bấm Mở xem trước để kết nối lại.".into());
+            }
+        }
+        if self
             .pending_save
             .is_some_and(|deadline| Instant::now() >= deadline)
         {
@@ -3298,6 +3315,7 @@ impl State {
             std::env::temp_dir().join(format!("naqex-ui-autosave-{}.json", std::process::id()));
         let old_path = std::mem::replace(&mut self.path, path.clone());
         let old_config = self.config.clone();
+        let old_sources = self.obs_sources.clone();
         let old_saved = std::mem::take(&mut self.last_saved);
         let old_startup = self.startup_synced;
         let old_check = checked(self.hwnd, STARTUP);
@@ -3305,6 +3323,9 @@ impl State {
         self.startup_synced = false;
         self.smoke = false;
         let result = (|| {
+            self.config.obs_source = "Missing saved capture source".into();
+            self.obs_sources.clear();
+            self.obs_source_choices();
             set_text(self.hwnd, GAMMA, "1.15");
             for (i, (key, _)) in obs::CAPTURE_PRESETS.iter().enumerate() {
                 select(self.hwnd, OBS_QUALITY, i);
@@ -3325,6 +3346,9 @@ impl State {
             check(self.hwnd, MUTE_LOCAL, true);
             self.flush_save()?;
             let saved = Config::load(&path)?;
+            if saved.obs_source != "Missing saved capture source" {
+                return Err("Nguồn OBS đã lưu bị mất khi chưa có trong danh sách.".into());
+            }
             if (saved.return_gain - 2.5).abs() > 0.0001
                 || !saved.preview_enabled
                 || !saved.mute_local_on_send
@@ -3352,6 +3376,8 @@ impl State {
         self.smoke = true;
         self.path = old_path;
         self.config = old_config;
+        self.obs_sources = old_sources;
+        self.obs_source_choices();
         self.last_saved = old_saved;
         self.startup_synced = old_startup;
         check(self.hwnd, STARTUP, old_check);
@@ -3445,6 +3471,8 @@ impl State {
 }
 impl Drop for State {
     fn drop(&mut self) {
+        self.cancel_jobs();
+        self.preview.take();
         if self.tray_added {
             unsafe {
                 let _ = Shell_NotifyIconW(NIM_DELETE, &self.tray);
@@ -3688,7 +3716,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                     "role":state.config.role, "jitter_ms":state.config.jitter_ms,
                     "output_resolution":state.config.output_resolution, "output_options":state.output_resolutions,
                     "ui": {"page":state.page.title(), "audio":text(state.hwnd, AUDIO_STATS),
-                        "video":text(state.hwnd, VIDEO_DETAILS), "capture":text(state.hwnd, OBS_DETAILS)},
+                        "video":text(state.hwnd, VIDEO_DETAILS), "capture":text(state.hwnd, OBS_DETAILS),
+                        "preview_alive":state.preview.as_ref().is_some_and(obs::EmbeddedPreview::is_alive)},
+                    "video":state.video.as_ref().map(|job| {
+                        use std::sync::atomic::Ordering::Relaxed;
+                        let stats = &job.video_stats;
+                        serde_json::json!({"presented":stats.presented.load(Relaxed),
+                            "width":stats.output_width.load(Relaxed), "height":stats.output_height.load(Relaxed),
+                            "stopping":job.is_stopping(), "failed":job.failure().is_some()})
+                    }),
                     "network":state.network.as_ref().map(Job::audio_snapshot),
                     "hdmi":state.bridge.as_ref().map(Job::audio_snapshot)
                 });
@@ -3712,6 +3748,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 STATE.with(|s| {
                     if let Some(state) = s.borrow_mut().as_mut() {
                         state.quit();
+                        // Windows need not keep dispatching our timer after
+                        // this message returns. Restore mute leases now.
+                        for job in [&mut state.video, &mut state.bridge, &mut state.network]
+                            .into_iter()
+                            .flatten()
+                        {
+                            job.poll();
+                        }
                     }
                 });
             }

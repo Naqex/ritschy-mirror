@@ -1,4 +1,5 @@
 pub const MAX_AUDIO_GAIN: f32 = 3.0;
+const MAX_CONFIG_BYTES: usize = 65536;
 
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
@@ -305,8 +306,13 @@ impl Config {
         if !path.exists() {
             return Ok(Self::default());
         }
-        let content = std::fs::read(path).map_err(|_| "Không đọc được cấu hình.".to_string())?;
-        if content.len() > 65536 {
+        use std::io::Read;
+        let file = std::fs::File::open(path).map_err(|_| "Không đọc được cấu hình.".to_string())?;
+        let mut content = Vec::new();
+        file.take(MAX_CONFIG_BYTES as u64 + 1)
+            .read_to_end(&mut content)
+            .map_err(|_| "Không đọc được cấu hình.".to_string())?;
+        if content.len() > MAX_CONFIG_BYTES {
             return Err("Cấu hình quá lớn.".into());
         }
         let mut value: serde_json::Value = serde_json::from_slice(&content)
@@ -327,37 +333,46 @@ impl Config {
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
         self.validate()?;
+        let bytes =
+            serde_json::to_vec_pretty(self).map_err(|_| "Không tạo được JSON.".to_string())?;
+        if bytes.len() > MAX_CONFIG_BYTES {
+            return Err("Cấu hình quá lớn; giữ nguyên bản đã lưu.".into());
+        }
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|_| "Không tạo được thư mục cấu hình.".to_string())?;
         }
-        let bytes =
-            serde_json::to_vec_pretty(self).map_err(|_| "Không tạo được JSON.".to_string())?;
-        let temp = path.with_extension("tmp");
-        {
-            use std::io::Write;
-            let mut file = std::fs::File::create(&temp)
-                .map_err(|_| "Không ghi được cấu hình tạm.".to_string())?;
-            file.write_all(&bytes)
-                .and_then(|_| file.sync_all())
-                .map_err(|_| "Không hoàn tất ghi cấu hình.".to_string())?;
+        let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+        let result = (|| {
+            {
+                use std::io::Write;
+                let mut file = std::fs::File::create(&temp)
+                    .map_err(|_| "Không ghi được cấu hình tạm.".to_string())?;
+                file.write_all(&bytes)
+                    .and_then(|_| file.sync_all())
+                    .map_err(|_| "Không hoàn tất ghi cấu hình.".to_string())?;
+            }
+            // MoveFileEx replaces atomically, preserving the last valid config until the write succeeds.
+            use std::os::windows::ffi::OsStrExt;
+            use windows::core::PCWSTR;
+            use windows::Win32::Storage::FileSystem::{
+                MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+            };
+            let from: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
+            let to: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+            unsafe {
+                MoveFileExW(
+                    PCWSTR(from.as_ptr()),
+                    PCWSTR(to.as_ptr()),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                )
+            }
+            .map_err(|_| "Không thay được cấu hình hiện tại.".to_string())
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temp);
         }
-        // MoveFileEx replaces atomically, preserving the last valid config until the write succeeds.
-        use std::os::windows::ffi::OsStrExt;
-        use windows::core::PCWSTR;
-        use windows::Win32::Storage::FileSystem::{
-            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-        };
-        let from: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
-        let to: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-        unsafe {
-            MoveFileExW(
-                PCWSTR(from.as_ptr()),
-                PCWSTR(to.as_ptr()),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        }
-        .map_err(|_| "Không thay được cấu hình hiện tại.".to_string())
+        result
     }
 }
 
@@ -408,6 +423,20 @@ pub fn process_image(pid: u32) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hardening_oversized_config_cannot_replace_a_loadable_save() {
+        let path = std::env::temp_dir().join(format!("naqex-size-{}.json", std::process::id()));
+        let mut config = Config::default();
+        config.save(&path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        config.obs_source = "x".repeat(MAX_CONFIG_BYTES);
+        assert!(config.save(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(Config::load(&path).is_ok());
+        std::fs::write(&path, vec![b' '; MAX_CONFIG_BYTES + 1]).unwrap();
+        assert_eq!(Config::load(&path).err().unwrap(), "Cấu hình quá lớn.");
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn stores_stable_choices_and_desired_jobs_without_reusing_runtime_handles() {
         let path = std::env::temp_dir().join(format!("naqex-stable-{}.json", std::process::id()));
