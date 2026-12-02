@@ -4,7 +4,7 @@ use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::os::windows::io::AsRawSocket;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::Win32::{Foundation::HANDLE, Networking::WinSock::*};
@@ -298,6 +298,49 @@ fn elapsed_slots(due: Instant, now: Instant) -> u64 {
     (now.saturating_duration_since(due).as_nanos() / BLOCK_TIME.as_nanos()) as u64
 }
 
+// Advance PCM along with the send clock after a scheduler stall. Otherwise a
+// bounded channel can still replay hundreds of milliseconds of stale sound.
+fn skip_source_frames(
+    mut frames: u64,
+    partial: &mut PcmBlock,
+    carry: &mut Option<PcmBlock>,
+    rx: &Receiver<PcmBlock>,
+) {
+    for _ in 0..64 {
+        let take = frames.min(partial.frames as u64) as usize;
+        partial
+            .samples
+            .copy_within(take * CHANNELS..partial.frames * CHANNELS, 0);
+        partial.frames -= take;
+        frames -= take as u64;
+        if frames == 0 {
+            return;
+        }
+        let Some(block) = carry.take().or_else(|| rx.try_recv().ok()) else {
+            return;
+        };
+        if block.frames <= BLOCK_FRAMES {
+            *partial = block;
+        }
+    }
+}
+
+fn append_source_block(partial: &mut PcmBlock, block: PcmBlock, carry: &mut Option<PcmBlock>) {
+    let take = (BLOCK_FRAMES - partial.frames).min(block.frames);
+    partial.samples[partial.frames * CHANNELS..(partial.frames + take) * CHANNELS]
+        .copy_from_slice(&block.samples[..take * CHANNELS]);
+    partial.frames += take;
+    if take < block.frames {
+        let mut rest = PcmBlock {
+            frames: block.frames - take,
+            ..Default::default()
+        };
+        rest.samples[..rest.frames * CHANNELS]
+            .copy_from_slice(&block.samples[take * CHANNELS..block.frames * CHANNELS]);
+        *carry = Some(rest);
+    }
+}
+
 pub fn send_audio(
     config: NetworkConfig,
     rx: Receiver<PcmBlock>,
@@ -305,6 +348,7 @@ pub fn send_audio(
     stats: Arc<NetworkStats>,
 ) -> Result<(), String> {
     let socket = socket(&config)?;
+    let _priority = crate::audio::Mmcss::new()?;
     let stream = stream_id();
     let mut sequence = 0u64;
     let mut partial = PcmBlock::default();
@@ -312,6 +356,13 @@ pub fn send_audio(
     let mut due = Instant::now() + BLOCK_TIME;
     let timer = crate::timing::AudioTimer::new()?;
     while !stop.load(Ordering::Acquire) {
+        // The channel's timeout is not a high-resolution audio clock. Consume
+        // available PCM at the deadline instead of waking once for input and
+        // again for sending, or letting a timed channel wait miss that deadline.
+        timer.wait(due, None)?;
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
         let now = Instant::now();
         if now >= due {
             let skipped = elapsed_slots(due, now);
@@ -319,6 +370,33 @@ pub fn send_audio(
                 .checked_add(skipped)
                 .ok_or("Audio send clock overflow.")?;
             stats.dropped.fetch_add(skipped, Ordering::Relaxed);
+            if skipped > 0 {
+                skip_source_frames(
+                    skipped.saturating_mul(BLOCK_FRAMES as u64),
+                    &mut partial,
+                    &mut carry,
+                    &rx,
+                );
+            }
+            for _ in 0..64 {
+                if partial.frames == BLOCK_FRAMES {
+                    break;
+                }
+                let block = if let Some(block) = carry.take() {
+                    block
+                } else {
+                    match rx.try_recv() {
+                        Ok(block) => block,
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => return Ok(()),
+                    }
+                };
+                if block.frames == 0 || block.frames > BLOCK_FRAMES {
+                    stats.rejected.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
+                append_source_block(&mut partial, block, &mut carry);
+            }
             stats
                 .empty_frames
                 .fetch_add((BLOCK_FRAMES - partial.frames) as u64, Ordering::Relaxed);
@@ -339,39 +417,6 @@ pub fn send_audio(
             partial.frames = 0;
             due += BLOCK_TIME.mul_f64((skipped + 1) as f64);
         }
-        let wait = due
-            .saturating_duration_since(Instant::now())
-            .min(BLOCK_TIME);
-        if partial.frames == BLOCK_FRAMES {
-            timer.wait(due, None)?;
-            continue;
-        }
-        let block = if let Some(block) = carry.take() {
-            block
-        } else {
-            match rx.recv_timeout(wait) {
-                Ok(block) => block,
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => return Ok(()),
-            }
-        };
-        if block.frames == 0 || block.frames > BLOCK_FRAMES {
-            stats.rejected.fetch_add(1, Ordering::Relaxed);
-            continue;
-        }
-        let take = (BLOCK_FRAMES - partial.frames).min(block.frames);
-        partial.samples[partial.frames * CHANNELS..(partial.frames + take) * CHANNELS]
-            .copy_from_slice(&block.samples[..take * CHANNELS]);
-        partial.frames += take;
-        if take < block.frames {
-            let mut rest = PcmBlock {
-                frames: block.frames - take,
-                ..Default::default()
-            };
-            rest.samples[..rest.frames * CHANNELS]
-                .copy_from_slice(&block.samples[take * CHANNELS..block.frames * CHANNELS]);
-            carry = Some(rest);
-        }
     }
     Ok(())
 }
@@ -384,6 +429,7 @@ pub fn receive_audio(
 ) -> Result<(), String> {
     let _connection = ConnectionFlag(&stats.connected);
     let socket = socket(&config)?;
+    let _priority = crate::audio::Mmcss::new()?;
     let timer = crate::timing::AudioTimer::new()?;
     struct ReadEvent(WSAEVENT, SOCKET);
     impl Drop for ReadEvent {
@@ -500,6 +546,29 @@ mod tests {
             samples: [0.25; BLOCK_SAMPLES],
             frames: BLOCK_FRAMES,
         }
+    }
+    #[test]
+    fn hardening_sender_stall_skips_pcm_including_split_blocks() {
+        let (tx, rx) = sync_channel(4);
+        let mut partial = example();
+        let mut second = example();
+        second.samples.fill(0.5);
+        let mut carry = Some(second);
+        let mut newest = example();
+        newest.samples.fill(0.75);
+        tx.send(newest).unwrap();
+        skip_source_frames((BLOCK_FRAMES + 120) as u64, &mut partial, &mut carry, &rx);
+        assert_eq!(partial.frames, 120);
+        assert_eq!(partial.samples[0], 0.5);
+        let block = rx.try_recv().unwrap();
+        append_source_block(&mut partial, block, &mut carry);
+        assert_eq!(partial.frames, BLOCK_FRAMES);
+        assert_eq!(partial.samples[238], 0.5);
+        assert_eq!(partial.samples[240], 0.75);
+        assert_eq!(carry.as_ref().unwrap().frames, 120);
+        skip_source_frames(u64::MAX, &mut partial, &mut carry, &rx);
+        assert_eq!(partial.frames, 0);
+        assert!(carry.is_none());
     }
     #[test]
     fn loss_fades_to_silence_and_recovers_without_stale_replay() {

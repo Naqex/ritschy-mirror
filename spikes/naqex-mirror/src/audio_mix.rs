@@ -54,9 +54,6 @@ fn sum(blocks: impl Iterator<Item = PcmBlock>) -> PcmBlock {
             *dst += src;
         }
     }
-    for value in &mut result.samples {
-        *value = value.clamp(-1.0, 1.0);
-    }
     result
 }
 
@@ -74,8 +71,10 @@ pub fn selected(
     }
     let local_stop = Arc::new(AtomicBool::new(false));
     let timer = crate::timing::AudioTimer::new()?;
+    let _priority = audio::Mmcss::new()?;
     let mut workers = Vec::new();
     let mut inputs = Vec::new();
+    let mut limiter = audio::PeakLimiter::new(crate::pcm::SAMPLE_RATE);
     let result = (|| {
         for pid in pids {
             let (sender, rx) = mpsc::sync_channel(8);
@@ -108,7 +107,10 @@ pub fn selected(
             // Preserve cadence across ordinary wake-up jitter; skip only whole missed blocks.
             let skipped = (now.duration_since(next).as_millis() / 5) as u32;
             next += Duration::from_millis(5) * (skipped.saturating_add(1));
-            let mixed = sum(inputs.iter_mut().filter_map(Input::block));
+            let mut mixed = sum(inputs.iter_mut().filter_map(Input::block));
+            for frame in mixed.samples.as_chunks_mut::<2>().0 {
+                *frame = limiter.limit(*frame).0;
+            }
             match tx.try_send(mixed) {
                 Ok(()) => {}
                 Err(mpsc::TrySendError::Full(_)) => {
@@ -159,6 +161,9 @@ pub fn selected_apps(
                 thread::sleep(Duration::from_millis(5));
             }
             continue;
+        }
+        for pid in &pids {
+            crate::config::validate_audio_process(*pid)?;
         }
         let local = Arc::new(AtomicBool::new(false));
         let end = local.clone();
@@ -243,10 +248,14 @@ pub fn system(
             .map_err(|e| e.to_string())?;
         let mut check = Instant::now();
         let mut failure = None;
+        let mut changed = false;
         while !stop.load(Ordering::Acquire) && !worker.is_finished() {
             if exclude_obs && check.elapsed() >= Duration::from_secs(1) {
                 match processes::obs_roots() {
-                    Ok(current) if current != obs => break,
+                    Ok(current) if current != obs => {
+                        changed = true;
+                        break;
+                    }
                     Err(e) => {
                         failure = Some(e);
                         break;
@@ -264,8 +273,11 @@ pub fn system(
         if let Some(error) = failure {
             return Err(error);
         }
-        if !exclude_obs || stop.load(Ordering::Acquire) {
+        if stop.load(Ordering::Acquire) {
             return Ok(());
+        }
+        if !changed {
+            return Err("Lấy âm thanh toàn máy đã dừng ngoài dự kiến.".into());
         }
     }
 }
@@ -273,16 +285,21 @@ pub fn system(
 mod tests {
     use super::*;
     #[test]
-    fn mixing_sums_sources_and_limits_clipping() {
+    fn hardening_mixing_preserves_shape_instead_of_hard_clipping() {
         let mut a = PcmBlock {
             frames: BLOCK_FRAMES,
             ..Default::default()
         };
         a.samples.fill(0.75);
+        a.samples[1] = 0.375;
         let b = a.clone();
         let mixed = sum([a, b].into_iter());
         assert_eq!(mixed.frames, BLOCK_FRAMES);
-        assert!(mixed.samples.iter().all(|v| *v == 1.0));
+        assert_eq!(&mixed.samples[..2], &[1.5, 0.75]);
+        let mut limiter = audio::PeakLimiter::new(crate::pcm::SAMPLE_RATE);
+        let (frame, limited) = limiter.limit([mixed.samples[0], mixed.samples[1]]);
+        assert!(limited);
+        assert_eq!(frame, [1.0, 0.5]);
         assert_eq!(mixed.samples.len(), crate::pcm::BLOCK_SAMPLES);
     }
     #[test]

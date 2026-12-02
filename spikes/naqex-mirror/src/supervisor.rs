@@ -17,6 +17,7 @@ enum Event {
 
 pub struct Job {
     stop: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
     workers: Vec<JoinHandle<()>>,
     events: Receiver<Event>,
     failure: Option<String>,
@@ -35,6 +36,7 @@ impl Job {
         (
             Self {
                 stop: Arc::new(AtomicBool::new(false)),
+                cancelled: Arc::new(AtomicBool::new(false)),
                 workers: Vec::new(),
                 events: rx,
                 failure: None,
@@ -60,6 +62,7 @@ impl Job {
         F: FnOnce(Arc<AtomicBool>) -> Result<(), String> + Send + 'static,
     {
         let stop = self.stop.clone();
+        let cancelled = self.cancelled.clone();
         let handle = thread::Builder::new()
             .name(name.into())
             .spawn(move || {
@@ -67,10 +70,15 @@ impl Job {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task(stop.clone())));
                 match result {
                     Ok(Ok(())) => {
-                        let _ = events.send(Event::Stopped(format!("{name}: đã dừng")));
+                        let event = if stop.load(Ordering::Acquire) {
+                            Event::Stopped(format!("{name}: đã dừng"))
+                        } else {
+                            Event::Failed(format!("{name}: luồng xử lý dừng ngoài dự kiến."))
+                        };
+                        let _ = events.send(event);
                     }
                     Ok(Err(error)) => {
-                        if stop.load(Ordering::Acquire) {
+                        if cancelled.load(Ordering::Acquire) {
                             let _ = events.send(Event::Stopped(format!("{name}: đã dừng")));
                         } else {
                             let _ = events.send(Event::Failed(format!("{name}: {error}")));
@@ -207,7 +215,7 @@ impl Job {
                     if pids.is_empty() && config.return_process_id != 0 {
                         pids.push(config.return_process_id);
                     }
-                    if pids.is_empty() {
+                    if pids.is_empty() && config.return_apps.is_empty() {
                         return Err("Chưa có ứng dụng đã chọn đang chạy.".into());
                     }
                     for pid in &pids {
@@ -285,7 +293,12 @@ impl Job {
         loop {
             match self.events.try_recv() {
                 Ok(Event::Failed(error)) => {
-                    if self.failure.is_none() {
+                    if let Some(previous) = &mut self.failure {
+                        if !previous.lines().any(|line| line == error) {
+                            previous.push('\n');
+                            previous.push_str(&error);
+                        }
+                    } else {
                         self.failure = Some(error);
                     }
                     self.status = self.failure.clone().unwrap();
@@ -338,6 +351,7 @@ impl Job {
         self.failure.as_deref()
     }
     pub fn request_stop(&self) {
+        self.cancelled.store(true, Ordering::Release);
         self.stop.store(true, Ordering::Release);
     }
     pub fn finished(&self) -> bool {
@@ -366,6 +380,64 @@ impl Drop for Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hardening_causal_error_survives_sibling_stop_race() {
+        let (mut job, tx) = Job::new(1.0);
+        job.stop.store(true, Ordering::Release);
+        tx.send(Event::Failed("sink disconnected".into())).unwrap();
+        job.spawn("Source", tx, |_| Err("original device failure".into()))
+            .unwrap();
+        while !job.finished() {
+            std::thread::yield_now();
+        }
+        job.poll();
+        assert!(job.failure().unwrap().contains("original device failure"));
+        assert!(job.failure().unwrap().contains("sink disconnected"));
+    }
+    #[test]
+    fn hardening_saved_app_can_start_before_process_and_stop_cleanly() {
+        let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        peer.set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        let local = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let config = Config {
+            role: Role::Secondary,
+            network_bind: local.local_addr().unwrap().to_string(),
+            network_peer: peer.local_addr().unwrap().to_string(),
+            return_apps: vec![r"z:\missing-naqex-test-app.exe".into()],
+            ..Default::default()
+        };
+        drop(local);
+        let mut job = Job::network(&config).unwrap();
+        let mut bytes = [0; 1024];
+        assert_eq!(peer.recv(&mut bytes).unwrap(), 992);
+        job.request_stop();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        while !job.finished() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(job.finished());
+        job.poll();
+        assert!(job.failure().is_none(), "{}", job.status);
+    }
+    #[test]
+    fn hardening_unexpected_worker_exit_reports_failure() {
+        let (mut job, tx) = Job::new(1.0);
+        job.spawn("Source", tx, |_| Ok(())).unwrap();
+        while !job.finished() {
+            std::thread::yield_now();
+        }
+        job.poll();
+        assert!(job.failure().unwrap().contains("ngoài dự kiến"));
+        let (mut cancelled, tx) = Job::new(1.0);
+        cancelled.request_stop();
+        cancelled.spawn("Source", tx, |_| Ok(())).unwrap();
+        while !cancelled.finished() {
+            std::thread::yield_now();
+        }
+        cancelled.poll();
+        assert!(cancelled.failure().is_none());
+    }
     #[test]
     fn first_failure_survives_sibling_shutdown() {
         let (mut job, tx) = Job::new(1.0);

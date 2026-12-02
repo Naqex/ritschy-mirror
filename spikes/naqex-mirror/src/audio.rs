@@ -101,20 +101,42 @@ fn output_volume(id: &str) -> Result<Endpoints::IAudioEndpointVolume, String> {
     unsafe { device.Activate(CLSCTX_ALL, None) }
         .map_err(|e| format!("Không điều chỉnh được tiếng máy phụ: {e}"))
 }
-fn restore_outputs(state: &OutputMuteState) -> Result<(), String> {
+fn restore_pending_outputs(
+    outputs: &mut Vec<(String, bool)>,
+    mut restore: impl FnMut(&str, bool) -> Result<(), String>,
+) -> Result<(), String> {
     let mut error = None;
-    for (id, muted) in &state.outputs {
-        let result = output_volume(id).and_then(|volume| unsafe {
-            volume
-                .SetMute(*muted, std::ptr::null())
-                .map_err(|e| e.to_string())
-        });
-        if let Err(e) = result {
+    outputs.retain(|(id, muted)| match restore(id, *muted) {
+        Ok(()) => false,
+        Err(e) => {
             error = Some(e);
+            true
         }
-    }
-    if let Some(error) = error {
-        return Err(error);
+    });
+    error.map_or(Ok(()), Err)
+}
+fn restore_outputs(state: &mut OutputMuteState) -> Result<(), String> {
+    let result = restore_pending_outputs(&mut state.outputs, |id, muted| {
+        output_volume(id).and_then(|volume| unsafe {
+            volume
+                .SetMute(muted, std::ptr::null())
+                .map_err(|e| e.to_string())
+        })
+    });
+    if !state.outputs.is_empty() {
+        // A disconnected endpoint must not make later recovery overwrite the
+        // mute state of outputs already restored and subsequently edited by the user.
+        let path = mute_state_path();
+        let temp = path.with_extension("tmp");
+        let bytes = serde_json::to_vec(state).map_err(|e| e.to_string())?;
+        use std::io::Write;
+        let mut file = std::fs::File::create(&temp).map_err(|e| e.to_string())?;
+        file.write_all(&bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(|e| e.to_string())?;
+        drop(file);
+        std::fs::rename(&temp, &path).map_err(|e| e.to_string())?;
+        return result;
     }
     std::fs::remove_file(mute_state_path())
         .map_err(|e| format!("Không xóa được trạng thái tắt tiếng tạm: {e}"))
@@ -125,14 +147,14 @@ pub fn recover_output_mute() -> Result<(), String> {
         return Ok(());
     }
     let _com = ComGuard::new()?;
-    let state: OutputMuteState =
+    let mut state: OutputMuteState =
         serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
             .map_err(|e| format!("Không đọc được trạng thái khôi phục loa: {e}"))?;
     // Diagnostic runs can coexist with the UI. Never restore a live sender's mute lease.
     if process_started(state.owner).ok() == Some(state.owner_started) {
         return Ok(());
     }
-    restore_outputs(&state)
+    restore_outputs(&mut state)
 }
 pub struct OutputMute {
     state: OutputMuteState,
@@ -198,7 +220,7 @@ impl OutputMute {
     }
     pub fn restore(&mut self) -> Result<(), String> {
         if self.active {
-            restore_outputs(&self.state)?;
+            restore_outputs(&mut self.state)?;
             self.active = false;
         }
         Ok(())
@@ -233,9 +255,9 @@ impl Drop for AudioEvent {
     }
 }
 
-struct Mmcss(HANDLE);
+pub(crate) struct Mmcss(HANDLE);
 impl Mmcss {
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let mut index = 0;
         unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut index) }
             .map(Self)
@@ -525,12 +547,12 @@ impl Format {
 const MAX_RING_FRAMES: usize = 9_600;
 const PREBUFFER_FRAMES: usize = 960;
 
-struct PeakLimiter {
+pub(crate) struct PeakLimiter {
     gain: f32,
     release: f32,
 }
 impl PeakLimiter {
-    fn new(rate: u32) -> Self {
+    pub(crate) fn new(rate: u32) -> Self {
         Self {
             gain: 1.0,
             release: 1.0 / (rate as f32 * 0.05).max(1.0),
@@ -542,6 +564,10 @@ impl PeakLimiter {
             self.gain = 1.0;
             return (sample, false);
         }
+        self.limit(sample)
+    }
+    pub(crate) fn limit(&mut self, sample: [f32; CHANNELS]) -> ([f32; CHANNELS], bool) {
+        let sample = sample.map(|v| if v.is_finite() { v } else { 0.0 });
         let peak = sample[0].abs().max(sample[1].abs());
         let required = if peak > 1.0 { 1.0 / peak } else { 1.0 };
         // Linked stereo, instantaneous attack, 50ms release; no extra buffer/lookahead.
@@ -866,6 +892,7 @@ pub fn render(
         };
         let mut audible = false;
         let mut limited = 0u64;
+        let mut underrun = 0u64;
         for frame in output.chunks_exact_mut(format.channels * format.bytes) {
             let sample = if primed {
                 ring.pop(SAMPLE_RATE as f64 / format.rate as f64 * (1.0 + correction))
@@ -879,7 +906,7 @@ pub fn render(
                 }
                 None => {
                     primed = false;
-                    stats.underrun_frames.fetch_add(1, Ordering::Relaxed);
+                    underrun += 1;
                     [0.0; CHANNELS]
                 }
             };
@@ -893,6 +920,7 @@ pub fn render(
             }
         }
         stats.limited_frames.fetch_add(limited, Ordering::Relaxed);
+        stats.underrun_frames.fetch_add(underrun, Ordering::Relaxed);
         unsafe {
             renderer.ReleaseBuffer(
                 available,
@@ -914,6 +942,27 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hardening_mute_recovery_only_retries_failed_outputs() {
+        let mut outputs = vec![("restored".into(), false), ("disconnected".into(), true)];
+        assert!(restore_pending_outputs(&mut outputs, |id, _| {
+            if id == "disconnected" {
+                Err("offline".into())
+            } else {
+                Ok(())
+            }
+        })
+        .is_err());
+        assert_eq!(outputs, vec![("disconnected".to_string(), true)]);
+        let mut retried = Vec::new();
+        restore_pending_outputs(&mut outputs, |id, muted| {
+            retried.push((id.to_string(), muted));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(retried, vec![("disconnected".to_string(), true)]);
+        assert!(outputs.is_empty());
+    }
     #[test]
     fn boost_limiter_keeps_stereo_ratio_and_unity_bypass() {
         let mut limiter = PeakLimiter::new(48_000);
