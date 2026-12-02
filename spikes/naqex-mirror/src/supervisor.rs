@@ -99,6 +99,7 @@ impl Job {
         let settings = video::VideoConfig {
             source: config.source_display.clone(),
             target: config.target_display.clone(),
+            output_resolution: config.output_resolution.clone(),
             fps: config.fps,
             paper_white: config.paper_white,
             source_peak: config.source_peak,

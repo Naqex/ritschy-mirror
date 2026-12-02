@@ -85,6 +85,9 @@ const APP_SEARCH: usize = 149;
 const APP_COUNT: usize = 150;
 const MUTE_LOCAL: usize = 151;
 const AUDIO_STATS: usize = 152;
+const VIDEO_DETAILS: usize = 153;
+const OBS_DETAILS: usize = 154;
+const OUTPUT_RESOLUTION: usize = 155;
 const EDGE_HOME: usize = 210;
 const EDGE_STATUS: usize = 311;
 const PREVIEW_HOST: usize = 310;
@@ -239,6 +242,7 @@ struct State {
     page: Page,
     scroll: i32,
     displays: Vec<video::DisplayInfo>,
+    output_resolutions: Vec<String>,
     windows: Vec<(u32, String, String)>,
     window_values: Vec<String>,
     devices: Vec<audio::AudioDevice>,
@@ -265,6 +269,8 @@ struct State {
     restore_check: Instant,
     obs_task: Option<std::thread::JoinHandle<Result<obs::PreviewResult, String>>>,
     preview: Option<obs::EmbeddedPreview>,
+    obs_info_task: Option<std::thread::JoinHandle<Result<String, String>>>,
+    obs_info_dirty: bool,
     edges: Option<edges::Job>,
     edge_attempted: String,
 }
@@ -423,6 +429,7 @@ impl State {
             || self.bridge.is_some()
             || self.network.is_some()
             || self.obs_task.is_some()
+            || self.obs_info_task.is_some()
             || self.edges.is_some()
     }
     fn visible(&self, item: &Item) -> bool {
@@ -822,7 +829,25 @@ impl State {
         )?;
         self.combo(Page::Video, Visibility::Main, TARGET, "Màn hình xuất", 152)?;
         self.combo(Page::Video, Visibility::Main, LAYOUT, "Cách hiển thị", 204)?;
-        self.combo(Page::Video, Visibility::Main, FPS, "Tốc độ khung hình", 256)?;
+        self.combo(
+            Page::Video,
+            Visibility::Main,
+            OUTPUT_RESOLUTION,
+            "Độ phân giải HDMI",
+            256,
+        )?;
+        self.combo(Page::Video, Visibility::Main, FPS, "FPS xuất HDMI", 308)?;
+        self.item(
+            VIDEO_DETAILS,
+            Some(Page::Video),
+            Visibility::Main,
+            w!("STATIC"),
+            "",
+            WINDOW_STYLE(0),
+            [0, 348, 792, 28],
+            true,
+            Font::Body,
+        )?;
         self.button(
             Page::Video,
             Visibility::Main,
@@ -1158,7 +1183,7 @@ impl State {
             Font::Heading,
         )?;
         for (id, title, y) in [
-            (PRESET, "Cấu hình nhanh", 438),
+            (PRESET, "Bộ lọc nhanh", 438),
             (SOURCE_COLOR, "Nguồn màu", 490),
             (OPERATOR, "Chuyển HDR → SDR", 542),
             (FILTER, "Bộ lọc ảnh", 594),
@@ -1225,7 +1250,7 @@ impl State {
             w!("BUTTON"),
             "Phóng to khi xem trước",
             WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
-            [416, 48, 376, 28],
+            [416, 152, 376, 28],
             true,
             Font::Body,
         )?;
@@ -1234,22 +1259,33 @@ impl State {
             Visibility::Secondary,
             PREVIEW,
             "Mở xem trước",
-            48,
+            152,
             220,
         )?;
         self.combo(
             Page::Video,
             Visibility::Secondary,
             OBS_QUALITY,
-            "Chế độ capture",
-            500,
+            "Độ phân giải / FPS",
+            48,
         )?;
         self.combo(
             Page::Video,
             Visibility::Secondary,
             OBS_BUFFERING,
             "Bộ đệm capture",
-            552,
+            100,
+        )?;
+        self.item(
+            OBS_DETAILS,
+            Some(Page::Video),
+            Visibility::Secondary,
+            w!("STATIC"),
+            "Chưa đọc cấu hình OBS",
+            WINDOW_STYLE(0),
+            [0, 200, 792, 28],
+            true,
+            Font::Body,
         )?;
         self.item(
             PREVIEW_HOST,
@@ -1258,7 +1294,7 @@ impl State {
             w!("STATIC"),
             "Chưa mở xem trước",
             WS_CLIPCHILDREN | WS_BORDER,
-            [0, 96, 792, 360],
+            [0, 240, 792, 360],
             true,
             Font::Body,
         )?;
@@ -1273,6 +1309,15 @@ impl State {
             true,
             Font::Body,
         )?;
+        for item in &mut self.items {
+            if item.page == Some(Page::Video)
+                && matches!(item.visibility, Visibility::Main)
+                && item.bounds[1] >= 312
+                && item.id != VIDEO_DETAILS
+            {
+                item.bounds[1] += 84;
+            }
+        }
         for (id, labels) in [
             (ROLE, vec!["Máy chính", "Máy phụ"]),
             (MODE, vec!["Màn hình", "Cửa sổ", "Ứng dụng toàn màn hình"]),
@@ -1280,15 +1325,7 @@ impl State {
                 LAYOUT,
                 vec!["Giữ tỉ lệ", "Kéo giãn", "Dải phía trên", "Cắt vùng"],
             ),
-            (
-                PRESET,
-                vec![
-                    "Tiết kiệm · 30 fps",
-                    "Cân bằng · 60 fps",
-                    "Chi tiết · 60 fps",
-                    "Tùy chỉnh",
-                ],
-            ),
+            (PRESET, vec!["Nhẹ", "Cân bằng", "Tăng nét", "Tùy chỉnh"]),
             (SOURCE_COLOR, vec!["Tự nhận diện", "SDR", "HDR (scRGB)"]),
             (
                 OPERATOR,
@@ -1646,6 +1683,41 @@ impl State {
             },
         );
     }
+    fn output_resolution_choices(&mut self) {
+        let target = picked(self.hwnd, TARGET).and_then(|i| self.displays.get(i));
+        self.output_resolutions = vec!["native".into()];
+        if let Some(display) = target {
+            self.output_resolutions
+                .extend(video::output_resolutions(&display.name));
+        }
+        if !self
+            .output_resolutions
+            .contains(&self.config.output_resolution)
+        {
+            self.output_resolutions
+                .push(self.config.output_resolution.clone());
+        }
+        let labels: Vec<_> = self
+            .output_resolutions
+            .iter()
+            .map(|resolution| {
+                if resolution == "native" {
+                    "Giữ độ phân giải Windows".into()
+                } else {
+                    resolution.replace('x', " × ")
+                }
+            })
+            .collect();
+        fill(self.hwnd, OUTPUT_RESOLUTION, &labels);
+        select(
+            self.hwnd,
+            OUTPUT_RESOLUTION,
+            self.output_resolutions
+                .iter()
+                .position(|v| *v == self.config.output_resolution)
+                .unwrap_or(0),
+        );
+    }
     fn refresh(&mut self) -> Result<(), String> {
         self.displays = video::list_displays()?;
         self.devices = audio::list_devices()?;
@@ -1781,6 +1853,8 @@ impl State {
             self.app_images.push(image);
         }
         self.filter_apps();
+        self.output_resolution_choices();
+        self.obs_info_dirty = true;
         self.obs_sources = obs::sources();
         choices(
             self.hwnd,
@@ -1919,6 +1993,11 @@ impl State {
             .and_then(|i| self.displays.get(i))
             .map(|v| v.name.clone())
             .unwrap_or_default();
+        if let Some(resolution) =
+            index(self.hwnd, OUTPUT_RESOLUTION).and_then(|i| self.output_resolutions.get(i))
+        {
+            self.config.output_resolution = resolution.clone();
+        }
         if let Some(device) = picked(self.hwnd, HDMI).and_then(|i| self.devices.get(i)) {
             self.config.hdmi_device = device.id.clone();
         }
@@ -2047,6 +2126,9 @@ impl State {
     }
     fn set_page(&mut self, page: Page) {
         self.page = page;
+        if page == Page::Video && self.config.role == Role::Secondary {
+            self.obs_info_dirty = true;
+        }
         self.scroll = 0;
         self.layout();
         unsafe {
@@ -2129,18 +2211,16 @@ impl State {
         if id == PRESET && notification == CBN_SELCHANGE {
             let preset = index(self.hwnd, PRESET).unwrap_or(3);
             if preset < 3 {
-                self.config.fps = if preset == 0 { 30 } else { 60 };
                 self.config.image.preset = ["economy", "balanced", "quality"][preset].into();
                 self.config.image.filter = if preset == 2 { "sharp" } else { "linear" }.into();
                 self.config.image.sharpness = if preset == 2 { 0.25 } else { 0.0 };
                 self.config.image.vsync = true;
                 self.write_image_controls();
-                select(self.hwnd, FPS, if preset == 0 { 0 } else { 1 });
             }
             self.schedule_save();
             return Ok(());
         }
-        if (MODE..=EDGE_RIGHT).contains(&id)
+        if (MODE..=OUTPUT_RESOLUTION).contains(&id)
             && !matches!(id, VIDEO | BRIDGE | NETWORK)
             && (notification == CBN_SELCHANGE
                 || notification == EN_CHANGE
@@ -2148,7 +2228,7 @@ impl State {
         {
             if matches!(
                 id,
-                FPS | LAYOUT
+                LAYOUT
                     | SOURCE_COLOR
                     | TONEMAP
                     | OPERATOR
@@ -2169,9 +2249,20 @@ impl State {
             ) {
                 select(self.hwnd, PRESET, 3);
             }
+            if id == OBS_SOURCE {
+                self.obs_info_dirty = true;
+            }
             if matches!(id, DISPLAY | WINDOW) && picked(self.hwnd, id).is_none() {
                 self.config.source_monitor_id.clear();
                 self.config.source_window = config::WindowIdentity::default();
+            }
+            if id == TARGET {
+                if let Some(resolution) =
+                    index(self.hwnd, OUTPUT_RESOLUTION).and_then(|i| self.output_resolutions.get(i))
+                {
+                    self.config.output_resolution = resolution.clone();
+                }
+                self.output_resolution_choices();
             }
             if id == TARGET && picked(self.hwnd, TARGET).is_none() {
                 self.config.target_monitor_id.clear();
@@ -2380,7 +2471,7 @@ impl State {
         let height = self.unscale(client.bottom);
         let pane_width = (width - 48).max(300);
         let pane_height = (height - 218).max(60);
-        let preview_height = (pane_height - 120).max(180);
+        let preview_height = (pane_height - 264).max(120);
         unsafe {
             let _ = MoveWindow(
                 self.pane,
@@ -2400,9 +2491,7 @@ impl State {
                     (if i.id == EDGE_STATUS { 380 } else { 432 }) + i.bounds[3] + 24
                 } else if self.config.role == Role::Secondary && i.page == Some(Page::Video) {
                     if i.id == PREVIEW_HOST {
-                        96 + preview_height + 24
-                    } else if i.bounds[1] >= 500 {
-                        i.bounds[1] - 500 + 120 + preview_height + i.bounds[3] + 24
+                        240 + preview_height + 24
                     } else {
                         i.bounds[1] + i.bounds[3] + 24
                     }
@@ -2468,8 +2557,6 @@ impl State {
                 if self.config.role == Role::Secondary && item.page == Some(Page::Video) {
                     if item.id == PREVIEW_HOST {
                         height_item = preview_height;
-                    } else if y >= 500 {
-                        y = y - 500 + 120 + preview_height;
                     }
                 }
                 if item.stretch {
@@ -2522,6 +2609,7 @@ impl State {
                     | AUDIO_MODE
                     | OBS_SOURCE
                     | OBS_QUALITY
+                    | OUTPUT_RESOLUTION
                     | OBS_BUFFERING
                     | MODE
                     | DISPLAY
@@ -2741,8 +2829,44 @@ impl State {
                     info.buffered_frames.load(Relaxed) / 48, info.underrun_frames.load(Relaxed) / 48,
                     info.limited_frames.load(Relaxed) / 48)
             }
-        }).unwrap_or_default();
+        }).unwrap_or_else(|| "Đã dừng · PCM 48 kHz · stereo · 16 bit".into());
         set_text(self.hwnd, AUDIO_STATS, &details);
+        let target = picked(self.hwnd, TARGET).and_then(|i| self.displays.get(i));
+        let source = picked(self.hwnd, DISPLAY).and_then(|i| self.displays.get(i));
+        let source_size = if self.config.capture_mode == CaptureMode::Display {
+            source
+                .map(|d| {
+                    format!(
+                        "{} × {} {}",
+                        d.width,
+                        d.height,
+                        if d.hdr { "HDR" } else { "SDR" }
+                    )
+                })
+                .unwrap_or_else(|| "Chưa chọn nguồn".into())
+        } else {
+            "Cửa sổ đã chọn".into()
+        };
+        let actual_output = self
+            .video
+            .as_ref()
+            .map(|j| {
+                use std::sync::atomic::Ordering::Relaxed;
+                (
+                    j.video_stats.output_width.load(Relaxed),
+                    j.video_stats.output_height.load(Relaxed),
+                )
+            })
+            .filter(|(w, h)| *w > 0 && *h > 0);
+        let output_size = actual_output
+            .map(|(w, h)| format!("{w} × {h} SDR"))
+            .or_else(|| target.map(|d| format!("{} × {} SDR", d.width, d.height)))
+            .unwrap_or_else(|| "Chưa chọn HDMI".into());
+        set_text(
+            self.hwnd,
+            VIDEO_DETAILS,
+            &format!("Nguồn {source_size} → HDMI {output_size}"),
+        );
         let any = self.busy();
         for (id, enabled) in [
             (ROLE, !any),
@@ -2751,6 +2875,7 @@ impl State {
             (DISPLAY, self.video.is_none()),
             (WINDOW, self.video.is_none()),
             (TARGET, self.video.is_none()),
+            (OUTPUT_RESOLUTION, self.video.is_none()),
             (FPS, true),
             (DEPTH, self.video.is_none()),
             (PRESET, true),
@@ -2887,6 +3012,7 @@ impl State {
                             ) {
                                 Ok(preview) => {
                                     self.preview = Some(preview);
+                                    self.obs_info_dirty = true;
                                     self.note = result.note;
                                     if self.config.obs_fullscreen {
                                         unsafe {
@@ -2903,6 +3029,31 @@ impl State {
                     Err(_) => self.error = Some("Không mở được preview OBS.".into()),
                 }
             }
+        }
+        if self
+            .obs_info_task
+            .as_ref()
+            .is_some_and(|task| task.is_finished())
+        {
+            if let Some(task) = self.obs_info_task.take() {
+                let label = match task.join() {
+                    Ok(Ok(value)) => value,
+                    _ => "Chưa đọc được cấu hình OBS · mở OBS rồi chọn lại trang Hình ảnh".into(),
+                };
+                set_text(self.hwnd, OBS_DETAILS, &label);
+            }
+        }
+        if !self.smoke
+            && !self.closing
+            && self.config.role == Role::Secondary
+            && self.page == Page::Video
+            && self.obs_info_dirty
+            && self.obs_info_task.is_none()
+            && self.obs_task.is_none()
+        {
+            self.obs_info_dirty = false;
+            let source = self.config.obs_source.clone();
+            self.obs_info_task = Some(std::thread::spawn(move || obs::capture_info(&source)));
         }
         if self.edges.as_ref().is_some_and(|e| e.finished()) {
             if let Some(edge) = self.edges.take() {
@@ -2986,6 +3137,25 @@ impl State {
             1 => {
                 self.autosave_smoke()?;
                 self.app_picker_smoke()?;
+                let old = self.config.clone();
+                let fps = index(self.hwnd, FPS).unwrap_or(1);
+                select(self.hwnd, FPS, 2);
+                select(self.hwnd, PRESET, 0);
+                self.command(PRESET, CBN_SELCHANGE)?;
+                if index(self.hwnd, FPS) != Some(2) {
+                    return Err("Bộ lọc nhanh đã đổi FPS HDMI.".into());
+                }
+                select(self.hwnd, FPS, fps);
+                self.config = old;
+                self.write_image_controls();
+                self.output_resolution_choices();
+                if index(self.hwnd, OUTPUT_RESOLUTION).is_none() {
+                    return Err("Thiếu lựa chọn độ phân giải HDMI.".into());
+                }
+                self.update_controls();
+                if text(self.hwnd, AUDIO_STATS).is_empty() {
+                    return Err("Thiếu trạng thái audio khi dừng.".into());
+                }
                 for mode in [
                     CaptureMode::Window,
                     CaptureMode::Fullscreen,
@@ -3006,6 +3176,14 @@ impl State {
                     GetWindowRect(control(self.hwnd, PREVIEW_HOST), &mut preview_rect)
                         .map_err(|e| e.to_string())?;
                     GetWindowRect(self.pane, &mut pane_rect).map_err(|e| e.to_string())?;
+                }
+                let mut preset_rect = RECT::default();
+                unsafe {
+                    GetWindowRect(control(self.hwnd, OBS_QUALITY), &mut preset_rect)
+                        .map_err(|e| e.to_string())?;
+                }
+                if preset_rect.top < pane_rect.top || preset_rect.bottom > preview_rect.top {
+                    return Err("Preset capture vẫn bị đặt dưới preview.".into());
                 }
                 if preview_rect.top < pane_rect.top || preview_rect.bottom > pane_rect.bottom {
                     return Err("Vùng xem trước bị cắt khỏi trang Hình ảnh.".into());
@@ -3508,6 +3686,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 let value = serde_json::json!({
                     "version": env!("CARGO_PKG_VERSION"), "pid":std::process::id(),
                     "role":state.config.role, "jitter_ms":state.config.jitter_ms,
+                    "output_resolution":state.config.output_resolution, "output_options":state.output_resolutions,
+                    "ui": {"page":state.page.title(), "audio":text(state.hwnd, AUDIO_STATS),
+                        "video":text(state.hwnd, VIDEO_DETAILS), "capture":text(state.hwnd, OBS_DETAILS)},
                     "network":state.network.as_ref().map(Job::audio_snapshot),
                     "hdmi":state.bridge.as_ref().map(Job::audio_snapshot)
                 });
@@ -3652,7 +3833,7 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         );
     }
     let width = scale(900).min((work.right - work.left - 40).max(620));
-    let height = scale(660).min((work.bottom - work.top - 40).max(400));
+    let height = scale(720).min((work.bottom - work.top - 40).max(400));
     let hwnd = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -3716,6 +3897,7 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         page,
         scroll: 0,
         displays: Vec::new(),
+        output_resolutions: Vec::new(),
         windows: Vec::new(),
         window_values: Vec::new(),
         devices: Vec::new(),
@@ -3746,6 +3928,8 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         restore_check: Instant::now() - Duration::from_secs(3),
         obs_task: None,
         preview: None,
+        obs_info_task: None,
+        obs_info_dirty: true,
         edges: None,
         edge_attempted: String::new(),
     };

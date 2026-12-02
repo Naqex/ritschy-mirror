@@ -1,5 +1,62 @@
 # Native prototype implementation and verification
 
+## Version 0.5.8 — visible resolution controls and cursor border, 2026-12-02
+
+The secondary capture preset/buffering controls previously followed a large
+preview, hiding them below the fold. They now appear before it, with full pixel
+dimensions in preset names and a separate OBS-configured resolution/FPS summary.
+That summary is read asynchronously on video-page visits/source changes/preview
+completion, not polled continuously. It is a configuration report, not measured
+unique-frame cadence. Stopped audio shows its state/format rather than blank text.
+Main has source→active HDMI dimensions; image filter presets no longer change FPS,
+and FPS has one dedicated control. Initial window height is720logical pixels.
+
+The owner also requested selectable resolution on main, not only USB presets.
+`output_resolution` defaults to native Windows mode. The HDMI dropdown offers
+native, 1280x720 and 1920x1080 when enumerated at current refresh/bitdepth/flags and
+accepted by CDS_TEST. Stop video to change it. Starting video applies the request
+to the target display before enumerating DXGI outputs/creating the swapchain.
+It does not set CDS_UPDATEREGISTRY or change other outputs. A scoped guard restores
+the original mode at normal video teardown/error, unless another application has
+since selected a different size/refresh. A crash can leave the session mode until
+Windows/app resets it. Main's physical HDMI mode affects the shared Dell passthrough;
+USB capture preset and OBS stream output remain independent. Worker actual dimensions
+are used in the summary while video is active; requested choice auto-saves.
+
+Cursor-enabled desktop capture uses WGC, whereas cursor-disabled desktop uses
+DXGI duplication. The old WGC path deliberately retained Windows' capture border.
+It now requests Borderless access and sets IsBorderRequired=false. The asynchronous
+request is held/polled by the WGC source without blocking capture and canceled on
+teardown. A first synchronous implementation timed out during the permission wait;
+it was corrected before final deployment. Denial/policy is still honored: no
+registry/policy edit or bypass was added. Official behavior and settings URI:
+[border property](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.isborderrequired),
+[Windows Settings URI](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings).
+
+On this host, the bounded cursor test returned DeniedByUser. The owner enabled
+permission in Windows Settings; subsequent live WGC capture returned Allowed,
+property setting succeeded, and the owner confirmed no yellow border and correct
+receiver preset placement. Cursor remains enabled in the main local profile.
+
+Focused validation: Release build passed, final incremental23.73s, executable
+1269760bytes, SHA256
+`98EE2EFA533BACE8C5F3F0C5EFBAF5936E8A66E958B86189D9C96EFF0DF02719`.
+Config round-trip test passed including saved720p HDMI choice. Native UI smoke
+passed on both PCs, including preset placement before preview, no HDMI FPS change
+from filter selection, resolution selector presence, stopped audio state, existing
+autosave/DPI/layout/scroll/tray checks. Live app-owned status verified exact UTF-8
+receiver text `OBS đang đặt: 1920 × 1080 · 60 fps`, stopped PCM audio state and
+Video page, and main source1920x1080HDR→HDMI1920x1080SDR. Same binary deployed to
+both PCs and both processes respond.
+
+A three-second actual main display3→display4 run with requested1280x720 completed:
+12presented frames/83idle checks, reported output1280x720; WGC permission Allowed.
+Subsequent inventory confirmed output4 restored1920x1080, source3 still1920x1080HDR,
+other output resolutions unchanged. Local requested mode remains native. This is
+mode-switch/restore and API progress evidence, not a game-FPS or latency benchmark.
+No unchanged audio/full suite/color-fixture benchmark was repeated. Prior package
+and local config backups remain available for rollback.
+
 ## Version 0.5.7 — audio boundary handling and observability, 2026-12-02
 
 PCM16/48kHz/stereo protocol v2, packet sizes, 5ms packet cadence, manual jitter

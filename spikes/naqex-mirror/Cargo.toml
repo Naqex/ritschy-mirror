@@ -1,6 +1,6 @@
 [package]
 name = "naqex-mirror"
-version = "0.5.7"
+version = "0.5.8"
 edition = "2021"
 license = "MIT"
 description = "Naqex Mirror native Windows capture and audio bridge prototype"
@@ -15,7 +15,7 @@ windows-core = "=0.58.0"
 [dependencies.windows]
 version = "=0.58.0"
 features = [
-    "implement", "Foundation", "Graphics_Capture", "Graphics_DirectX",
+    "implement", "Foundation", "Security_Authorization_AppCapabilityAccess", "Graphics_Capture", "Graphics_DirectX",
     "Graphics_DirectX_Direct3D11", "Win32_Devices_Display",
     "Win32_Devices_FunctionDiscovery", "Win32_Foundation",
     "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",

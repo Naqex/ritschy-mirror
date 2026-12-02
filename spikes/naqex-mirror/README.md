@@ -28,6 +28,9 @@ Version 0.5.6 adds 720p60 alongside 1080p30, 1080p60 and the retained 720p30
 capture presets, with exact enabled FPS validation and rollback on failure.
 Version 0.5.7 softens missing-packet boundaries, limits playback boost peaks, and
 adds live audio counters plus on-demand `--audio-status` JSON snapshots.
+Version 0.5.8 adds a supported HDMI resolution selector, moves capture presets
+above preview, shows configured resolution, separates HDMI FPS from image filters,
+and requests borderless WGC asynchronously.
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
 but a saved 0.5.0 config should not be reopened using an older executable. Keep
@@ -57,7 +60,7 @@ reopening. Missing sources wait for a match; ambiguous windows require selection
 
 ## Preset capture trên máy phụ
 
-Trong **Hình ảnh → Chế độ capture**, chọn **720p60**, **1080p30** hoặc
+Trong **Hình ảnh → Độ phân giải / FPS**, chọn **720p60**, **1080p30** hoặc
 **1080p60**; vẫn có **720p30** và **Giữ thiết lập OBS**. Lựa chọn tự lưu. Đóng rồi
 mở lại xem trước để áp dụng; app kiểm tra độ phân giải/FPS card công bố và trả
 lại thiết lập trước nếu bị từ chối. Khi OBS đang stream/ghi hình, thay đổi capture
@@ -67,6 +70,30 @@ Các preset chỉ chỉnh nguồn USB capture. Chúng không tự thay đổi đ
 màn HDMI/Dell, canvas hoặc độ phân giải/FPS xuất stream trong OBS. Định dạng nén,
 màu sắc, âm thanh và bộ mã hóa OBS giữ nguyên. Chọn 720p60 khi ưu tiên giảm số
 pixel capture mà vẫn giữ chuyển động 60fps; mức giảm tải thực tế cần đo trên card.
+
+PC chính có **Độ phân giải HDMI**: giữ độ phân giải Windows, 1280×720 hoặc
+1920×1080 nếu driver liệt kê và chấp nhận chế độ ở tần số quét hiện tại. Dừng
+truyền hình để chọn, rồi bắt đầu lại. App đổi riêng màn đích trong phiên, không
+lưu mode vào registry Windows; khi dừng/thoát bình thường sẽ trả mode trước đó.
+Nếu bạn đổi mode bằng app khác trong lúc truyền, app giữ lựa chọn mới đó.
+Thoát bất thường có thể để lại mode tạm tới khi Windows/app đặt lại. Vì Dell dùng
+chung passthrough, lựa chọn HDMI này đổi cả Dell. Mặc định giữ nguyên Windows.
+
+PC chính hiện độ phân giải nguồn → HDMI đang chạy, với một ô **FPS xuất HDMI**.
+**Bộ lọc nhanh** chỉ chọn bộ lọc/tăng nét, không tự thay FPS. Trên laptop, preset
+và bộ đệm nằm trước preview; dòng **OBS đang đặt** đọc cấu hình nguồn từ OBS khi
+mở trang Hình ảnh hoặc sau khi mở preview. Đây là FPS được cấu hình, không phải
+phép đo số frame thực tế mỗi giây. Chọn lại trang để cập nhật sau khi đổi ở OBS.
+
+## Con trỏ và viền capture
+
+Hiện con trỏ khi ghi màn hình hiện dùng Windows Graphics Capture; không bật con
+trỏ dùng DXGI Desktop Duplication. WGC có thể tạo viền vàng trên nguồn. App yêu
+cầu quyền Borderless và đặt `IsBorderRequired=false`, nhưng không bỏ qua quyền
+hoặc policy Windows. Việc xin quyền không chặn capture. Nếu Windows từ chối, mở
+**Settings → Privacy & security → Screenshot borders** và bật quyền cho desktop
+apps tắt viền; sau đó dừng/bật lại truyền hình. App không sửa registry/policy.
+Viền do ứng dụng capture khác yêu cầu vẫn có thể xuất hiện.
 
 ## HDR → SDR
 
@@ -251,7 +278,7 @@ See [implementation evidence](../../docs/NATIVE_IMPLEMENTATION.md) and the ownin
 
 ## Theo dõi audio
 
-Trang Âm thanh hiện bộ đếm theo phiên chạy: gói gửi/nhận, bỏ/trễ, bù thiếu gói,
+Trang Âm thanh luôn hiện trạng thái/định dạng kể cả khi dừng; khi chạy có bộ đếm theo phiên: gói gửi/nhận, bỏ/trễ, bù thiếu gói,
 nạp lại, đệm phát, thời gian hụt và thời gian giới hạn đỉnh. Đây là bộ đếm tích
 lũy, không phải tỷ lệ mất gói hay độ trễ từ nguồn đến loa. Thời gian chưa có nguồn,
 khởi tạo hoặc sau khi máy gửi dừng có thể tăng hụt/bù tiếng.

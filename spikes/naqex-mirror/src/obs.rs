@@ -324,10 +324,10 @@ fn authentication(password: &str, salt: &str, challenge: &str) -> String {
 }
 pub const CAPTURE_PRESETS: [(&str, &str); 5] = [
     ("keep", "Giữ thiết lập OBS"),
-    ("720p60", "720p · 60 fps"),
-    ("1080p30", "1080p · 30 fps"),
-    ("1080p60", "1080p · 60 fps"),
-    ("720p30", "720p · 30 fps · tiết kiệm"),
+    ("720p60", "1280 × 720 · 60 fps"),
+    ("1080p30", "1920 × 1080 · 30 fps"),
+    ("1080p60", "1920 × 1080 · 60 fps"),
+    ("720p30", "1280 × 720 · 30 fps · tiết kiệm"),
 ];
 fn capture_mode(quality: &str) -> Result<(&'static str, i64), String> {
     match quality {
@@ -438,6 +438,39 @@ fn configure_capture(
         return Err(error);
     }
     Ok(())
+}
+
+pub fn capture_info(source: &str) -> Result<String, String> {
+    let path = root()?.join("plugin_config/obs-websocket/config.json");
+    let config: Value = serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    let client = Client::connect(config["server_port"].as_u64().unwrap_or(4455) as u16)?;
+    client.identify(config["server_password"].as_str().unwrap_or(""))?;
+    let list = client.request("GetInputList", json!({"inputKind":"dshow_input"}))?;
+    let inputs = list["inputs"].as_array().ok_or("Chưa có nguồn capture")?;
+    let selected = if source.is_empty() {
+        if inputs.len() != 1 {
+            return Err("Chọn nguồn OBS để đọc cấu hình".into());
+        }
+        inputs[0]["inputName"]
+            .as_str()
+            .ok_or("Nguồn không hợp lệ")?
+    } else {
+        source
+    };
+    let result = client.request("GetInputSettings", json!({"inputName":selected}))?;
+    let settings = &result["inputSettings"];
+    let resolution = settings["resolution"]
+        .as_str()
+        .unwrap_or("Tự động")
+        .replace('x', " × ");
+    let interval = settings["frame_interval"].as_i64().unwrap_or(0);
+    let fps = if interval > 0 {
+        format!("{:.0} fps", 10_000_000.0 / interval as f64)
+    } else {
+        "FPS tự động".into()
+    };
+    Ok(format!("OBS đang đặt: {resolution} · {fps}"))
 }
 
 pub fn preview(

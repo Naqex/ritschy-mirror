@@ -164,6 +164,7 @@ pub struct Config {
     pub obs_buffering: String,
     pub source_display: String,
     pub target_display: String,
+    pub output_resolution: String,
     pub fps: u32,
     pub paper_white: f32,
     pub source_peak: f32,
@@ -207,6 +208,7 @@ impl Default for Config {
             obs_buffering: "keep".into(),
             source_display: String::new(),
             target_display: String::new(),
+            output_resolution: "native".into(),
             fps: 60,
             paper_white: 200.0,
             source_peak: 1000.0,
@@ -229,6 +231,12 @@ impl Config {
             return Err("Cổng chuyển chuột phải khác 0.".into());
         }
         self.image.validate()?;
+        if !matches!(
+            self.output_resolution.as_str(),
+            "native" | "1280x720" | "1920x1080"
+        ) {
+            return Err("Độ phân giải HDMI không hợp lệ.".into());
+        }
         if !matches!(
             self.obs_quality.as_str(),
             "keep" | "720p30" | "720p60" | "1080p30" | "1080p60"
@@ -411,6 +419,7 @@ mod tests {
             mute_local_on_send: true,
             preview_enabled: true,
             return_gain: 2.5,
+            output_resolution: "1280x720".into(),
             return_apps: vec!["test-app.exe".into()],
             source_window: WindowIdentity {
                 image: "app.exe".into(),
@@ -427,6 +436,7 @@ mod tests {
         assert_eq!(saved.return_apps, vec!["test-app.exe"]);
         assert!(saved.preview_enabled && saved.mute_local_on_send);
         assert_eq!(saved.return_gain, 2.5);
+        assert_eq!(saved.output_resolution, "1280x720");
         assert_eq!(saved.source_window.class, "Window");
         assert_eq!(saved.return_process_id, 0);
     }

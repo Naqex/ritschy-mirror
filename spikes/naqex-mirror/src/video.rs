@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::{w, Interface, PCSTR};
 use windows::Graphics::Capture::{
-    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
+    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureAccess,
+    GraphicsCaptureAccessKind, GraphicsCaptureItem, GraphicsCaptureSession,
 };
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
@@ -19,7 +20,7 @@ use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::WaitForSingleObject;
 use windows::Win32::System::WinRT::Direct3D11::{
@@ -45,6 +46,7 @@ pub struct DisplayInfo {
 pub struct VideoConfig {
     pub source: String,
     pub target: String,
+    pub output_resolution: String,
     pub fps: u32,
     pub paper_white: f32,
     pub source_peak: f32,
@@ -58,14 +60,166 @@ pub struct VideoStats {
     pub presented: AtomicU64,
     pub idle: AtomicU64,
     pub gpu_copies: AtomicU64,
+    pub output_width: AtomicU64,
+    pub output_height: AtomicU64,
 }
 impl VideoStats {
     pub fn summary(&self) -> String {
         format!(
-            "Video: {} frames, {} idle checks",
+            "Video: {} frames, {} idle checks | Output {}x{}",
             self.presented.load(Ordering::Relaxed),
-            self.idle.load(Ordering::Relaxed)
+            self.idle.load(Ordering::Relaxed),
+            self.output_width.load(Ordering::Relaxed),
+            self.output_height.load(Ordering::Relaxed)
         )
+    }
+}
+
+fn display_mode(name: &str, index: ENUM_DISPLAY_SETTINGS_MODE) -> Result<DEVMODEW, String> {
+    let name: Vec<_> = name.encode_utf16().chain(Some(0)).collect();
+    let mut mode = DEVMODEW {
+        dmSize: size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    if !unsafe { EnumDisplaySettingsW(windows::core::PCWSTR(name.as_ptr()), index, &mut mode) }
+        .as_bool()
+    {
+        return Err("Không đọc được chế độ màn HDMI.".into());
+    }
+    Ok(mode)
+}
+fn resolution_mode(name: &str, resolution: &str) -> Result<DEVMODEW, String> {
+    let current = display_mode(name, ENUM_CURRENT_SETTINGS)?;
+    let size = resolution
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+        .ok_or("Độ phân giải HDMI không hợp lệ")?;
+    let mut selected = None;
+    for index in 0..4096 {
+        let Ok(mode) = display_mode(name, ENUM_DISPLAY_SETTINGS_MODE(index)) else {
+            break;
+        };
+        if (mode.dmPelsWidth, mode.dmPelsHeight) == size
+            && mode.dmBitsPerPel == current.dmBitsPerPel
+            && mode.dmDisplayFrequency == current.dmDisplayFrequency
+            && unsafe { mode.Anonymous2.dmDisplayFlags == current.Anonymous2.dmDisplayFlags }
+        {
+            selected = Some(mode);
+            break;
+        }
+    }
+    let selected =
+        selected.ok_or("Màn HDMI không công bố độ phân giải này ở tần số quét hiện tại.")?;
+    let mut candidate = current;
+    candidate.dmFields =
+        DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_BITSPERPEL | DM_DISPLAYFLAGS;
+    candidate.dmPelsWidth = selected.dmPelsWidth;
+    candidate.dmPelsHeight = selected.dmPelsHeight;
+    candidate.dmDisplayFrequency = selected.dmDisplayFrequency;
+    Ok(candidate)
+}
+pub fn output_resolutions(name: &str) -> Vec<String> {
+    let wide: Vec<_> = name.encode_utf16().chain(Some(0)).collect();
+    ["1280x720", "1920x1080"]
+        .into_iter()
+        .filter(|resolution| {
+            resolution_mode(name, resolution).is_ok_and(|mode| unsafe {
+                ChangeDisplaySettingsExW(
+                    windows::core::PCWSTR(wide.as_ptr()),
+                    Some(&mode),
+                    None,
+                    CDS_TEST,
+                    None,
+                ) == DISP_CHANGE_SUCCESSFUL
+            })
+        })
+        .map(str::to_string)
+        .collect()
+}
+struct DisplayModeGuard {
+    name: Vec<u16>,
+    original: DEVMODEW,
+    applied: DEVMODEW,
+}
+impl DisplayModeGuard {
+    fn apply(name: &str, resolution: &str) -> Result<Option<Self>, String> {
+        if resolution == "native" {
+            return Ok(None);
+        }
+        let original = display_mode(name, ENUM_CURRENT_SETTINGS)?;
+        let candidate = resolution_mode(name, resolution)?;
+        if (candidate.dmPelsWidth, candidate.dmPelsHeight)
+            == (original.dmPelsWidth, original.dmPelsHeight)
+        {
+            return Ok(None);
+        }
+        let name: Vec<_> = name.encode_utf16().chain(Some(0)).collect();
+        let device = windows::core::PCWSTR(name.as_ptr());
+        let test =
+            unsafe { ChangeDisplaySettingsExW(device, Some(&candidate), None, CDS_TEST, None) };
+        if test != DISP_CHANGE_SUCCESSFUL {
+            return Err(format!("Windows từ chối độ phân giải HDMI ({})", test.0));
+        }
+        // Session-only change; do not update Windows' persisted display configuration.
+        let guard = Self {
+            name,
+            original,
+            applied: candidate,
+        };
+        let result = unsafe {
+            ChangeDisplaySettingsExW(
+                windows::core::PCWSTR(guard.name.as_ptr()),
+                Some(&candidate),
+                None,
+                CDS_TYPE(0),
+                None,
+            )
+        };
+        if result != DISP_CHANGE_SUCCESSFUL {
+            return Err(format!("Không đổi được độ phân giải HDMI ({})", result.0));
+        }
+        let actual = display_mode(
+            &String::from_utf16_lossy(&guard.name[..guard.name.len() - 1]),
+            ENUM_CURRENT_SETTINGS,
+        )?;
+        if (actual.dmPelsWidth, actual.dmPelsHeight)
+            != (candidate.dmPelsWidth, candidate.dmPelsHeight)
+        {
+            return Err("Windows chưa áp dụng đúng độ phân giải HDMI.".into());
+        }
+        Ok(Some(guard))
+    }
+}
+impl Drop for DisplayModeGuard {
+    fn drop(&mut self) {
+        let name = String::from_utf16_lossy(&self.name[..self.name.len() - 1]);
+        let Ok(current) = display_mode(&name, ENUM_CURRENT_SETTINGS) else {
+            return;
+        };
+        // Retain a later mode selected by the user or another application.
+        if (
+            current.dmPelsWidth,
+            current.dmPelsHeight,
+            current.dmDisplayFrequency,
+        ) != (
+            self.applied.dmPelsWidth,
+            self.applied.dmPelsHeight,
+            self.applied.dmDisplayFrequency,
+        ) {
+            return;
+        }
+        let result = unsafe {
+            ChangeDisplaySettingsExW(
+                windows::core::PCWSTR(self.name.as_ptr()),
+                Some(&self.original),
+                None,
+                CDS_TYPE(0),
+                None,
+            )
+        };
+        if result != DISP_CHANGE_SUCCESSFUL {
+            eprintln!("Khôi phục độ phân giải HDMI thất bại ({})", result.0);
+        }
     }
 }
 
@@ -441,9 +595,17 @@ struct Wgc {
     device: IDirect3DDevice,
     size: SizeInt32,
     hwnd: Option<HWND>,
+    border_access: Option<
+        windows::Foundation::IAsyncOperation<
+            windows::Security::Authorization::AppCapabilityAccess::AppCapabilityAccessStatus,
+        >,
+    >,
 }
 impl Drop for Wgc {
     fn drop(&mut self) {
+        if let Some(request) = &self.border_access {
+            let _ = request.Cancel();
+        }
         let _ = self.session.Close();
         let _ = self.pool.Close();
     }
@@ -495,7 +657,21 @@ impl Source {
                     return Err(message(e));
                 }
             };
-            // Keep the OS capture border; no capture/privacy permission changes.
+            // Consent may await user input. Retain/poll the request without blocking capture.
+            let border_access = match GraphicsCaptureAccess::RequestAccessAsync(
+                GraphicsCaptureAccessKind::Borderless,
+            ) {
+                Ok(request) => Some(request),
+                Err(error) => {
+                    eprintln!("WGC borderless request: {}", message(error));
+                    None
+                }
+            };
+            eprintln!(
+                "WGC borderless request pending={}, property={:?}",
+                border_access.is_some(),
+                session.SetIsBorderRequired(false)
+            );
             session.SetIsCursorCaptureEnabled(cursor).map_err(message)?;
             let source = Wgc {
                 pool,
@@ -504,6 +680,7 @@ impl Source {
                 device,
                 size,
                 hwnd: window,
+                border_access,
             };
             source.session.StartCapture().map_err(message)?;
             Ok(Self::Window(source))
@@ -548,6 +725,17 @@ impl Source {
                 }
             }
             Self::Window(window) => {
+                if window.border_access.as_ref().is_some_and(|request| {
+                    request.Status().ok() != Some(windows::Foundation::AsyncStatus::Started)
+                }) {
+                    if let Some(request) = window.border_access.take() {
+                        eprintln!(
+                            "WGC borderless permission={:?}, property={:?}",
+                            request.GetResults(),
+                            window.session.SetIsBorderRequired(false)
+                        );
+                    }
+                }
                 if window
                     .hwnd
                     .is_some_and(|hwnd| !unsafe { IsWindow(hwnd) }.as_bool())
@@ -672,6 +860,7 @@ pub fn run(
     let _apartment = Apartment::new()?;
     // Physical output coordinates must not be virtualised by per-monitor DPI scaling.
     let _ = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let _output_mode = DisplayModeGuard::apply(&config.target, &config.output_resolution)?;
     let factory: IDXGIFactory2 =
         unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }.map_err(message)?;
     let displays = outputs(&factory)?;
@@ -703,6 +892,12 @@ pub fn run(
             .find(|d| d.info.name == config.source)
             .ok_or("Source display is disconnected; select it again")?
     };
+    stats
+        .output_width
+        .store(target.info.width as u64, Ordering::Relaxed);
+    stats
+        .output_height
+        .store(target.info.height as u64, Ordering::Relaxed);
     if target.info.hdr {
         return Err("Capture-card output must be configured as SDR in Windows".into());
     }
@@ -1092,6 +1287,12 @@ pub fn run(
 }
 
 fn validate(config: &VideoConfig) -> Result<(), String> {
+    if !matches!(
+        config.output_resolution.as_str(),
+        "native" | "1280x720" | "1920x1080"
+    ) {
+        return Err("Độ phân giải HDMI không hợp lệ.".into());
+    }
     config.image.validate()?;
     if config.source == config.target {
         return Err("Source and target must be different displays".into());
