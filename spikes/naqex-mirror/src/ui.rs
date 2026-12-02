@@ -84,6 +84,7 @@ const EDGE_RIGHT: usize = 148;
 const APP_SEARCH: usize = 149;
 const APP_COUNT: usize = 150;
 const MUTE_LOCAL: usize = 151;
+const AUDIO_STATS: usize = 152;
 const EDGE_HOME: usize = 210;
 const EDGE_STATUS: usize = 311;
 const PREVIEW_HOST: usize = 310;
@@ -108,6 +109,7 @@ const MENU_QUIT: usize = 503;
 const TRAY_MESSAGE: u32 = WM_APP + 10;
 const QUIT_MESSAGE: u32 = WM_APP + 11;
 const LAYOUT_MESSAGE: u32 = WM_APP + 12;
+const AUDIO_STATS_MESSAGE: u32 = WM_APP + 13;
 const TBM_GETPOS: u32 = WM_USER;
 
 struct ThemeContext {
@@ -976,6 +978,17 @@ impl State {
             "Đã dừng",
             WINDOW_STYLE(0),
             [386, 384, 310, 24],
+            true,
+            Font::Body,
+        )?;
+        self.item(
+            AUDIO_STATS,
+            Some(Page::Audio),
+            Visibility::All,
+            w!("STATIC"),
+            "",
+            WINDOW_STYLE(0),
+            [176, 428, 616, 100],
             true,
             Font::Body,
         )?;
@@ -2321,6 +2334,7 @@ impl State {
         top + match id {
             NETWORK => 52,
             LAN_STATE => 60,
+            AUDIO_STATS => 104,
             _ => 0,
         }
     }
@@ -2339,7 +2353,7 @@ impl State {
         }
         let mut top = item.bounds[1];
         if self.config.role == Role::Secondary
-            && matches!(item.id, MUTE_LOCAL | NETWORK | LAN_STATE)
+            && matches!(item.id, MUTE_LOCAL | NETWORK | LAN_STATE | AUDIO_STATS)
         {
             top = self.secondary_audio_y(item.id);
         }
@@ -2393,7 +2407,7 @@ impl State {
                         i.bounds[1] + i.bounds[3] + 24
                     }
                 } else if self.config.role == Role::Secondary
-                    && matches!(i.id, MUTE_LOCAL | NETWORK | LAN_STATE)
+                    && matches!(i.id, MUTE_LOCAL | NETWORK | LAN_STATE | AUDIO_STATS)
                 {
                     self.secondary_audio_y(i.id) + i.bounds[3] + 24
                 } else {
@@ -2465,7 +2479,7 @@ impl State {
                     x = inner - 60;
                 }
                 if self.config.role == Role::Secondary
-                    && matches!(item.id, MUTE_LOCAL | NETWORK | LAN_STATE)
+                    && matches!(item.id, MUTE_LOCAL | NETWORK | LAN_STATE | AUDIO_STATS)
                 {
                     y = self.secondary_audio_y(item.id);
                 }
@@ -2713,6 +2727,22 @@ impl State {
                 );
             }
         }
+        let details = self.network.as_ref().map(|job| {
+            use std::sync::atomic::Ordering::Relaxed;
+            let net = &job.network_stats;
+            let info = &job.audio_stats;
+            if self.config.role == Role::Secondary {
+                format!("PCM 48 kHz · stereo · 16 bit\r\nGửi {} gói · bỏ {} · thiếu nguồn {} ms",
+                    net.sent.load(Relaxed), net.dropped.load(Relaxed), net.empty_frames.load(Relaxed) / 48)
+            } else {
+                format!("PCM 48 kHz · stereo · 16 bit · đệm mạng {} ms\r\nNhận {} · bỏ/trễ {} · bù {} · nạp lại {}\r\nĐệm phát {} ms · hụt {} ms · giới hạn đỉnh {} ms",
+                    self.config.jitter_ms, net.received.load(Relaxed), net.dropped.load(Relaxed),
+                    net.concealed.load(Relaxed), net.rebuffered.load(Relaxed),
+                    info.buffered_frames.load(Relaxed) / 48, info.underrun_frames.load(Relaxed) / 48,
+                    info.limited_frames.load(Relaxed) / 48)
+            }
+        }).unwrap_or_default();
+        set_text(self.hwnd, AUDIO_STATS, &details);
         let any = self.busy();
         for (id, enabled) in [
             (ROLE, !any),
@@ -3467,6 +3497,26 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             });
             LRESULT(0)
         }
+        AUDIO_STATS_MESSAGE => {
+            let saved = STATE.with(|slot| {
+                let Ok(binding) = slot.try_borrow() else {
+                    return false;
+                };
+                let Some(state) = binding.as_ref() else {
+                    return false;
+                };
+                let value = serde_json::json!({
+                    "version": env!("CARGO_PKG_VERSION"), "pid":std::process::id(),
+                    "role":state.config.role, "jitter_ms":state.config.jitter_ms,
+                    "network":state.network.as_ref().map(Job::audio_snapshot),
+                    "hdmi":state.bridge.as_ref().map(Job::audio_snapshot)
+                });
+                serde_json::to_vec(&value).ok().is_some_and(|bytes| {
+                    std::fs::write(audio_status_path(wp.0 as u32), bytes).is_ok()
+                })
+            });
+            LRESULT(isize::from(saved))
+        }
         QUIT_MESSAGE => {
             STATE.with(|s| {
                 if let Some(state) = s.borrow_mut().as_mut() {
@@ -3517,6 +3567,35 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             }
         }
     }
+}
+fn audio_status_path(pid: u32) -> PathBuf {
+    std::env::temp_dir().join(format!("naqex-audio-status-{pid}.json"))
+}
+pub fn request_audio_status() -> Result<String, String> {
+    let pid = std::process::id();
+    let path = audio_status_path(pid);
+    let result = (|| {
+        let hwnd = unsafe { FindWindowW(w!("NaqexMirrorSettings"), None) }
+            .map_err(|_| "Mirror chưa chạy trong phiên Windows này.")?;
+        let mut response = 0;
+        let sent = unsafe {
+            SendMessageTimeoutW(
+                hwnd,
+                AUDIO_STATS_MESSAGE,
+                WPARAM(pid as usize),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                2000,
+                Some(&mut response),
+            )
+        };
+        if sent.0 == 0 || response != 1 {
+            return Err("Mirror chưa trả được số liệu audio.".into());
+        }
+        std::fs::read_to_string(&path).map_err(|e| e.to_string())
+    })();
+    let _ = std::fs::remove_file(path);
+    result
 }
 pub fn request_exit() -> Result<(), String> {
     unsafe {

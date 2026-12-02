@@ -1,5 +1,60 @@
 # Native prototype implementation and verification
 
+## Version 0.5.7 — audio boundary handling and observability, 2026-12-02
+
+PCM16/48kHz/stereo protocol v2, packet sizes, 5ms packet cadence, manual jitter
+setting, 20ms renderer prebuffer and linear clock-drift resampler remain unchanged.
+No codec dependency, adaptive jitter or low-period WASAPI mode was introduced.
+
+Receiver packet-loss concealment now fades the final sample to zero over the
+first 48frames (1ms) of a missing block. Consecutive missing blocks stay silent;
+the next real block fades in over 48frames. Stream resets/rebuffers/long-stall
+discard clear the saved boundary state. No missing waveform is reconstructed,
+old packet repeated, new buffer introduced or latency reduction claimed.
+
+Playback above 100% gain now has a linked-stereo peak limiter: immediate reduction
+to prevent sample peaks exceeding unity with approximately 50ms release constant,
+no lookahead. Unity/lower gain bypasses it exactly. Existing final sample clamps
+remain. The limiter does not restore clipped source/multi-app input or guarantee
+inaudible distortion; it reduces the hard clipping from software boost. Both HDMI
+bridge playback and received-LAN playback use this renderer.
+
+The audio page shows cumulative network and playback counters. `--audio-status`
+requests a JSON snapshot from the UI using a bounded local Windows message and
+numeric-PID temporary file, removed by the caller afterward. It reads worker
+atomics without stopping jobs or opening a network listener. No background status
+file polling/log writer was added. Snapshots include gaps between arrivals,
+sender empty-frame count, render buffer/underrun, limiter frames and drift state;
+these are not end-to-end latency, acoustic quality or network-only loss measures.
+
+Focused checks: all 11transport tests passed, including one new loss/recovery
+boundary test, existing reorder/duplicate/clock-skew/stall/stream restart/direct
+localhost/bounded shutdown tests. One limiter test passed for stereo ratio,
+bounded output, release, nonfinite input and exact <=100% bypass. Release build
+passed (22.42s final incremental build), executable 1233408bytes, SHA256
+`6B8C6294DDA3D69A90615CC325C9D00DFF52E4700200BFE891E82B16FFF59552`.
+Same binary deployed on both PCs; native UI smoke passed on both. Live snapshot
+CLI passed with active HDMI/LAN jobs on main and stopped network job on laptop;
+the main PID remained the same across live requests.
+
+Real short trial used a temporary selected-app SAPI sender config on laptop,
+local mute enabled, and the already-running main USB receiver at saved 50% gain.
+No main worker restart was needed. Sender captured479759frames and sent2005packets,
+reported2skipped send slots, empty source2641frames and audio queue drops0. Receiver
+accepted2004packets and dropped1, invalid0, rebuffered0, audio queue drops0; maximum
+arrival gap33684us. Mid-trial it was connected with629received/1concealed, buffer
+1208frames. A later snapshot after sender shutdown contained395concealed blocks
+and2654673underrun frames, including the long pre-test waiting period and timeout
+tail. Those totals are not a loss rate during the spoken signal. The observed
+sender skips/receiver drop mean this was not a zero-loss run. The owner confirmed
+the spoken test was clear without audible distortion or interruption. No new CPU, game-FPS,
+latency, boost-fidelity benchmark or full suite was run.
+
+The temporary speech process/task was removed; laptop returned to saved Discord
+selection with network stopped, local-mute preference enabled and preview stopped.
+Main kept the preexisting desired jobs. All temporary deployment/status tasks were
+removed. No input hook, display or OBS source setting changed in this iteration.
+
 ## Version 0.5.6 — capture presets, 2026-12-02
 
 The secondary capture selector now includes 720p60, 1080p30 and 1080p60, alongside

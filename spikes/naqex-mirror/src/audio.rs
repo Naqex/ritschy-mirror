@@ -44,13 +44,14 @@ pub struct AudioStats {
     pub discontinuities: AtomicU64,
     pub buffered_frames: AtomicU64,
     pub drift_ppm: AtomicU32,
+    pub limited_frames: AtomicU64,
 }
 impl AudioStats {
     pub fn summary(&self) -> String {
-        format!("Captured {} frames | Played {} | Buffer {} frames | Underrun {} | Dropped {} | Drift {:.0} ppm",
+        format!("Captured {} frames | Played {} | Buffer {} frames | Underrun {} | Dropped {} | Drift {:.0} ppm | Limited {} frames",
             self.captured_frames.load(Ordering::Relaxed), self.rendered_frames.load(Ordering::Relaxed),
             self.buffered_frames.load(Ordering::Relaxed), self.underrun_frames.load(Ordering::Relaxed),
-            self.dropped_blocks.load(Ordering::Relaxed), f32::from_bits(self.drift_ppm.load(Ordering::Relaxed)))
+            self.dropped_blocks.load(Ordering::Relaxed), f32::from_bits(self.drift_ppm.load(Ordering::Relaxed)), self.limited_frames.load(Ordering::Relaxed))
     }
 }
 
@@ -524,6 +525,31 @@ impl Format {
 const MAX_RING_FRAMES: usize = 9_600;
 const PREBUFFER_FRAMES: usize = 960;
 
+struct PeakLimiter {
+    gain: f32,
+    release: f32,
+}
+impl PeakLimiter {
+    fn new(rate: u32) -> Self {
+        Self {
+            gain: 1.0,
+            release: 1.0 / (rate as f32 * 0.05).max(1.0),
+        }
+    }
+    fn frame(&mut self, input: [f32; CHANNELS], boost: f32) -> ([f32; CHANNELS], bool) {
+        let sample = input.map(|v| if v.is_finite() { v * boost } else { 0.0 });
+        if boost <= 1.0 {
+            self.gain = 1.0;
+            return (sample, false);
+        }
+        let peak = sample[0].abs().max(sample[1].abs());
+        let required = if peak > 1.0 { 1.0 / peak } else { 1.0 };
+        // Linked stereo, instantaneous attack, 50ms release; no extra buffer/lookahead.
+        self.gain = (self.gain + (1.0 - self.gain) * self.release).min(required);
+        (sample.map(|v| v * self.gain), self.gain < 0.9999)
+    }
+}
+
 /// Streaming linear resampler: fixed capacity, fractional phase preserved across packets.
 struct Resampler {
     frames: VecDeque<[f32; CHANNELS]>,
@@ -754,6 +780,7 @@ pub fn render(
     }
     let capacity = unsafe { client.GetBufferSize() }.map_err(|e| e.to_string())?;
     let renderer: IAudioRenderClient = unsafe { client.GetService() }.map_err(|e| e.to_string())?;
+    let mut limiter = PeakLimiter::new(format.rate);
     unsafe {
         renderer.GetBuffer(capacity).map_err(|e| e.to_string())?;
         renderer
@@ -838,6 +865,7 @@ pub fn render(
             0.0
         };
         let mut audible = false;
+        let mut limited = 0u64;
         for frame in output.chunks_exact_mut(format.channels * format.bytes) {
             let sample = if primed {
                 ring.pop(SAMPLE_RATE as f64 / format.rate as f64 * (1.0 + correction))
@@ -855,13 +883,16 @@ pub fn render(
                     [0.0; CHANNELS]
                 }
             };
+            let (sample, was_limited) = limiter.frame(sample, gain_value);
+            limited += u64::from(was_limited);
             if format.channels == 1 {
-                format.encode((sample[0] + sample[1]) * 0.5 * gain_value, frame);
+                format.encode((sample[0] + sample[1]) * 0.5, frame);
             } else {
-                format.encode(sample[0] * gain_value, &mut frame[..format.bytes]);
-                format.encode(sample[1] * gain_value, &mut frame[format.bytes..]);
+                format.encode(sample[0], &mut frame[..format.bytes]);
+                format.encode(sample[1], &mut frame[format.bytes..]);
             }
         }
+        stats.limited_frames.fetch_add(limited, Ordering::Relaxed);
         unsafe {
             renderer.ReleaseBuffer(
                 available,
@@ -883,6 +914,21 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn boost_limiter_keeps_stereo_ratio_and_unity_bypass() {
+        let mut limiter = PeakLimiter::new(48_000);
+        let (limited, active) = limiter.frame([0.8, -0.4], 3.0);
+        assert!(active && limited[0] <= 1.0 && limited[0] > 0.99);
+        assert!((limited[0] / limited[1] + 2.0).abs() < 0.00001);
+        for _ in 0..24_000 {
+            let (value, _) = limiter.frame([0.01, -0.01], 3.0);
+            assert!(value.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
+        }
+        assert!(limiter.gain > 0.999);
+        assert_eq!(limiter.frame([0.8, -0.4], 1.0), ([0.8, -0.4], false));
+        assert_eq!(limiter.frame([0.8, -0.4], 0.5), ([0.4, -0.2], false));
+        assert_eq!(limiter.frame([f32::NAN, f32::INFINITY], 3.0).0, [0.0, 0.0]);
+    }
     #[test]
     #[ignore = "Mutes playback briefly; run explicitly in an interactive Windows session"]
     fn process_loopback_survives_local_output_mute() -> Result<(), String> {

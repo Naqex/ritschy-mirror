@@ -29,6 +29,7 @@ fn main() {
                 | "--remember-displays"
                 | "--obs-preview"
                 | "--edge-check"
+                | "--audio-status"
         )
     });
     if cli {
@@ -51,6 +52,7 @@ fn main() {
                     | "--remember-displays"
                     | "--obs-preview"
                     | "--edge-check"
+                    | "--audio-status"
             )
         }) {
             use windows::core::{w, PCWSTR};
@@ -81,6 +83,7 @@ fn execute() -> Result<(), String> {
           --startup: Windows sign-in entrypoint; respects saved restore preferences.\n\
           --remember-displays --source NAME --target NAME: remember stable display identities only.\n\
           --obs-preview [--source NAME] [--fullscreen]: open the local OBS capture projector.\n\
+          --audio-status: snapshot running audio counters without restarting workers.\n\
           --quit: stop workers and exit the running desktop app.\n\
           --input-status: report PowerToys installation, not peer connectivity.\n\
           --edge-check: validate saved mouse edges and the existing MWB TCP connection.\n\
@@ -98,6 +101,10 @@ fn execute() -> Result<(), String> {
     }
     if args.iter().any(|arg| arg == "--input-settings") {
         return input_share::open_settings();
+    }
+    if args.iter().any(|arg| arg == "--audio-status") {
+        println!("{}", ui::request_audio_status()?);
+        return Ok(());
     }
     if args.iter().any(|arg| arg == "--quit") {
         return ui::request_exit();

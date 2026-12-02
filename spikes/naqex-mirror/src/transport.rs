@@ -50,6 +50,8 @@ pub struct NetworkStats {
     pub concealed: AtomicU64,
     pub rebuffered: AtomicU64,
     pub connected: AtomicBool,
+    pub empty_frames: AtomicU64,
+    pub max_arrival_gap_us: AtomicU64,
 }
 impl NetworkStats {
     pub fn summary(&self) -> String {
@@ -62,12 +64,14 @@ impl NetworkStats {
             "Chờ audio"
         };
         format!(
-            "{state} | sent {sent} received {} dropped {} invalid {} concealed {} rebuffered {}",
+            "{state} | sent {sent} received {} dropped {} invalid {} concealed {} rebuffered {} empty_frames {} max_gap_us {}",
             self.received.load(Ordering::Relaxed),
             self.dropped.load(Ordering::Relaxed),
             self.rejected.load(Ordering::Relaxed),
             self.concealed.load(Ordering::Relaxed),
-            self.rebuffered.load(Ordering::Relaxed)
+            self.rebuffered.load(Ordering::Relaxed),
+            self.empty_frames.load(Ordering::Relaxed),
+            self.max_arrival_gap_us.load(Ordering::Relaxed)
         )
     }
 }
@@ -147,6 +151,8 @@ struct Jitter {
     newest: Option<u64>,
     consecutive_outside: u8,
     rebuffered: bool,
+    last: [f32; CHANNELS],
+    missing: bool,
 }
 impl Jitter {
     fn new(delay_ms: u32) -> Self {
@@ -158,6 +164,8 @@ impl Jitter {
             newest: None,
             consecutive_outside: 0,
             rebuffered: false,
+            last: [0.0; CHANNELS],
+            missing: false,
         }
     }
     fn push(&mut self, sequence: u64, block: PcmBlock, now: Instant) -> bool {
@@ -175,6 +183,8 @@ impl Jitter {
                 self.due = None;
                 self.consecutive_outside = 0;
                 self.rebuffered = true;
+                self.last = [0.0; CHANNELS];
+                self.missing = false;
             }
         } else if advancing {
             self.consecutive_outside = 0;
@@ -204,6 +214,8 @@ impl Jitter {
         let skipped =
             (now.saturating_duration_since(due).as_nanos() / BLOCK_TIME.as_nanos()) as u64;
         if skipped > 0 {
+            self.last = [0.0; CHANNELS];
+            self.missing = false;
             self.next = self.next.saturating_add(skipped);
             self.due = Some(due + BLOCK_TIME.mul_f64(skipped as f64));
             for slot in &mut self.slots {
@@ -225,13 +237,29 @@ impl Jitter {
         self.next = self.next.saturating_add(1);
         self.due = self.due.map(|due| due + BLOCK_TIME);
         let missing = block.is_none();
-        Some((
-            block.unwrap_or(PcmBlock {
-                frames: BLOCK_FRAMES,
-                ..Default::default()
-            }),
-            missing,
-        ))
+        let mut block = block.unwrap_or(PcmBlock {
+            frames: BLOCK_FRAMES,
+            ..Default::default()
+        });
+        // A 1ms boundary fade softens clicks without replaying stale sound or adding latency.
+        const FADE: usize = SAMPLE_RATE as usize / 1000;
+        if missing || self.missing {
+            for frame in 0..FADE {
+                let mix = frame as f32 / (FADE - 1) as f32;
+                for channel in 0..CHANNELS {
+                    let value = &mut block.samples[frame * CHANNELS + channel];
+                    *value = if missing {
+                        self.last[channel] * (1.0 - mix)
+                    } else {
+                        *value * mix
+                    };
+                }
+            }
+        }
+        self.last
+            .copy_from_slice(&block.samples[(BLOCK_FRAMES - 1) * CHANNELS..]);
+        self.missing = missing;
+        Some((block, missing))
     }
 }
 
@@ -291,6 +319,9 @@ pub fn send_audio(
                 .checked_add(skipped)
                 .ok_or("Audio send clock overflow.")?;
             stats.dropped.fetch_add(skipped, Ordering::Relaxed);
+            stats
+                .empty_frames
+                .fetch_add((BLOCK_FRAMES - partial.frames) as u64, Ordering::Relaxed);
             partial.samples[partial.frames * CHANNELS..].fill(0.0);
             match socket.send(&encode_packet(stream, sequence, &partial)) {
                 Ok(PACKET_LEN) => {
@@ -396,6 +427,11 @@ pub fn receive_audio(
                             retired_index = (retired_index + 1) % retired.len();
                             current_stream = Some(stream);
                             jitter = Jitter::new(config.jitter_ms);
+                        } else {
+                            stats.max_arrival_gap_us.fetch_max(
+                                last_packet.elapsed().as_micros().min(u64::MAX as u128) as u64,
+                                Ordering::Relaxed,
+                            );
                         }
                         last_packet = Instant::now();
                         stats.connected.store(true, Ordering::Relaxed);
@@ -464,6 +500,39 @@ mod tests {
             samples: [0.25; BLOCK_SAMPLES],
             frames: BLOCK_FRAMES,
         }
+    }
+    #[test]
+    fn loss_fades_to_silence_and_recovers_without_stale_replay() {
+        let now = Instant::now();
+        let mut jitter = Jitter::new(10);
+        jitter.push(0, example(), now);
+        jitter.push(3, example(), now);
+        assert_eq!(
+            jitter
+                .pop(now + Duration::from_millis(10))
+                .unwrap()
+                .0
+                .samples[0],
+            0.25
+        );
+        let (lost, missing) = jitter.pop(now + Duration::from_millis(15)).unwrap();
+        assert!(missing);
+        assert_eq!(lost.samples[0], 0.25);
+        assert!(lost.samples[..96]
+            .as_chunks::<2>()
+            .0
+            .windows(2)
+            .all(|w| w[1][0] <= w[0][0]));
+        assert!(lost.samples[94..].iter().all(|v| *v == 0.0));
+        let (silent, _) = jitter.pop(now + Duration::from_millis(20)).unwrap();
+        assert!(silent.samples.iter().all(|v| *v == 0.0));
+        let (recovered, missing) = jitter.pop(now + Duration::from_millis(25)).unwrap();
+        assert!(!missing);
+        assert_eq!(recovered.samples[0], 0.0);
+        assert!(recovered.samples[94..].iter().all(|v| *v == 0.25));
+        jitter.discard_stale(now + Duration::from_secs(1));
+        let (silent, _) = jitter.pop(now + Duration::from_secs(1)).unwrap();
+        assert!(silent.samples.iter().all(|v| *v == 0.0));
     }
     fn config(bind: SocketAddr, peer: SocketAddr) -> NetworkConfig {
         NetworkConfig {

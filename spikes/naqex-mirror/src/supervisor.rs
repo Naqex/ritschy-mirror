@@ -313,6 +313,26 @@ impl Job {
             }
         }
     }
+    pub fn audio_snapshot(&self) -> serde_json::Value {
+        let load = |value: &std::sync::atomic::AtomicU64| value.load(Ordering::Relaxed);
+        let audio = &self.audio_stats;
+        let net = &self.network_stats;
+        serde_json::json!({
+            "stopping": self.is_stopping(), "failed": self.failure.is_some(),
+            "sent":load(&net.sent), "received":load(&net.received),
+            "dropped":load(&net.dropped), "invalid":load(&net.rejected),
+            "concealed":load(&net.concealed), "rebuffered":load(&net.rebuffered),
+            "connected":net.connected.load(Ordering::Relaxed),
+            "sender_empty_frames":load(&net.empty_frames),
+            "max_arrival_gap_us":load(&net.max_arrival_gap_us),
+            "captured_frames":load(&audio.captured_frames), "rendered_frames":load(&audio.rendered_frames),
+            "buffered_frames":load(&audio.buffered_frames), "underrun_frames":load(&audio.underrun_frames),
+            "audio_dropped_blocks":load(&audio.dropped_blocks), "discontinuities":load(&audio.discontinuities),
+            "drift_ppm":f32::from_bits(audio.drift_ppm.load(Ordering::Relaxed)),
+            "limited_frames":load(&audio.limited_frames),
+            "gain":f32::from_bits(self.gain.load(Ordering::Relaxed))
+        })
+    }
     pub fn failure(&self) -> Option<&str> {
         self.failure.as_deref()
     }

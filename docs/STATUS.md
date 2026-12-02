@@ -4,7 +4,13 @@ Updated: 2026-12-02. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN and the existing shared
 capture-card/Dell passthrough. Four GPU outputs are occupied. No Computer Use.
 
-The current native source version is 0.5.6. Secondary capture presets now include
+The current native source version is 0.5.7. Audio now has 1ms loss/recovery fades,
+a linked stereo boost limiter and visible/on-demand counters. PCM16 UDP, manual
+30ms jitter setting and renderer scheduling remain unchanged; no Opus/adaptive
+jitter is claimed. Focused tests and a short real two-PC trial completed; see
+the evidence for observed skips, drops and idle-tail counter limits.
+
+The 0.5.6 capture presets include
 720p60, 1080p30 and 1080p60 (plus legacy 720p30/keep); all three were exercised
 on the actual receiver, with source screenshots and OBS mode logs, then restored
 to the original 1080p60. Preset preferences autosave; HDMI/Dell and OBS stream

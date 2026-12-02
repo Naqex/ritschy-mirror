@@ -26,6 +26,8 @@ Version 0.5.5 adds a lightweight highlight shoulder for HDR→SDR with preserved
 midtones and brighter diffuse whites, alongside the existing tone operators.
 Version 0.5.6 adds 720p60 alongside 1080p30, 1080p60 and the retained 720p30
 capture presets, with exact enabled FPS validation and rollback on failure.
+Version 0.5.7 softens missing-packet boundaries, limits playback boost peaks, and
+adds live audio counters plus on-demand `--audio-status` JSON snapshots.
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
 but a saved 0.5.0 config should not be reopened using an older executable. Keep
@@ -93,7 +95,8 @@ hoặc Partial chỉ theo cảm giác có thể làm xám đen hoặc mất chi 
   máy phụ chọn một ứng dụng, nhiều ứng dụng hoặc toàn máy rồi **Gửi âm thanh**.
   Chế độ toàn máy mặc định loại OBS để tránh gửi ngược tiếng capture.
   Âm lượng HDMI và tiếng nhận từ máy phụ chỉnh được từ 0–300%, mặc định 100%.
-  Mức trên 100% tăng biên độ nên tín hiệu lớn có thể bị méo; giảm mức tăng nếu rè.
+  Mức trên 100% có bộ giới hạn đỉnh stereo để giảm hard clipping, không thêm
+  lookahead/bộ đệm. Nó không sửa được tiếng đã rè từ nguồn; giảm mức tăng nếu cần.
   **Tắt tiếng máy phụ khi gửi** tạm mute các đầu ra Windows đang hoạt động,
   bao gồm cả âm thanh ngoài ứng dụng được chọn. Âm thanh gửi vẫn lấy bằng process
   loopback. Dừng gửi, thoát app hoặc bỏ chọn sẽ trả lại trạng thái mute ban đầu.
@@ -245,3 +248,22 @@ does not create a console; CLI diagnostics can attach the invoking console.
 
 See [implementation evidence](../../docs/NATIVE_IMPLEMENTATION.md) and the owning
 [project status](../../docs/STATUS.md) before treating this as a replacement.
+
+## Theo dõi audio
+
+Trang Âm thanh hiện bộ đếm theo phiên chạy: gói gửi/nhận, bỏ/trễ, bù thiếu gói,
+nạp lại, đệm phát, thời gian hụt và thời gian giới hạn đỉnh. Đây là bộ đếm tích
+lũy, không phải tỷ lệ mất gói hay độ trễ từ nguồn đến loa. Thời gian chưa có nguồn,
+khởi tạo hoặc sau khi máy gửi dừng có thể tăng hụt/bù tiếng.
+
+Trong cùng phiên đăng nhập Windows, chạy `naqex-mirror.exe --audio-status` để
+lấy JSON từ app đang chạy, kể cả đang ẩn. Lệnh không dừng luồng, không ghi PCM,
+không cần mở cổng mạng hay ghi log định kỳ. Snapshot tạm được xóa sau khi đọc.
+`max_arrival_gap_us` tính khoảng giữa các gói hợp lệ tới receiver, gồm cả ảnh hưởng
+lịch chạy máy gửi; nó không phải độ trễ một chiều. `sender_empty_frames` đếm frame
+bị thiếu tại nhịp gửi, có thể gồm cả lúc nguồn chưa khởi tạo.
+
+Khi hụt gói, receiver giảm về im lặng trong 1ms và tăng lại trong 1ms đầu gói
+hợp lệ kế tiếp. Không phát lặp gói cũ, không thêm thời gian chờ; phần âm thanh
+đã mất không được tái tạo. PCM stereo 48kHz/16-bit và bộ đệm mạng cấu hình thủ
+công vẫn giữ nguyên. Chưa có Opus hoặc bộ đệm mạng tự điều chỉnh trong bản này.
