@@ -4,8 +4,14 @@ Updated: 2026-12-02. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN and the existing shared
 capture-card/Dell passthrough. Four GPU outputs are occupied. No Computer Use.
 
-The current native source version is 0.5.5. A single-pass HDR highlight shoulder
-now preserves lower/mid tones and brighter diffuse whites; GPU readback and a
+The current native source version is 0.5.6. Secondary capture presets now include
+720p60, 1080p30 and 1080p60 (plus legacy 720p30/keep); all three were exercised
+on the actual receiver, with source screenshots and OBS mode logs, then restored
+to the original 1080p60. Preset preferences autosave; HDMI/Dell and OBS stream
+output settings are independent.
+
+The 0.5.5 update adds a single-pass HDR highlight shoulder
+that preserves lower/mid tones and brighter diffuse whites; GPU readback and a
 bounded display3→display4 run passed. The main profile selects the new mode;
 legacy operators remain available. No game-FPS or calibrated card-range claim
 is made. The return-audio application picker

@@ -322,6 +322,124 @@ fn authentication(password: &str, salt: &str, challenge: &str) -> String {
     let secret = STANDARD.encode(Sha256::digest(format!("{password}{salt}")));
     STANDARD.encode(Sha256::digest(format!("{secret}{challenge}")))
 }
+pub const CAPTURE_PRESETS: [(&str, &str); 5] = [
+    ("keep", "Giữ thiết lập OBS"),
+    ("720p60", "720p · 60 fps"),
+    ("1080p30", "1080p · 30 fps"),
+    ("1080p60", "1080p · 60 fps"),
+    ("720p30", "720p · 30 fps · tiết kiệm"),
+];
+fn capture_mode(quality: &str) -> Result<(&'static str, i64), String> {
+    match quality {
+        "720p30" => Ok(("1280x720", 333333)),
+        "720p60" => Ok(("1280x720", 166666)),
+        "1080p30" => Ok(("1920x1080", 333333)),
+        "1080p60" => Ok(("1920x1080", 166666)),
+        _ => Err("Preset capture không hợp lệ.".into()),
+    }
+}
+fn advertised(options: &Value, value: &Value) -> bool {
+    options["propertyItems"].as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item["itemValue"] == *value && item["itemEnabled"] == true)
+    })
+}
+fn configure_capture(
+    client: &Client,
+    selected: &str,
+    quality: &str,
+    buffering: &str,
+) -> Result<(), String> {
+    if quality == "keep" && buffering == "keep" {
+        return Ok(());
+    }
+    let current = client.request("GetInputSettings", json!({"inputName":selected}))?;
+    let mut settings = json!({});
+    if quality != "keep" {
+        let (resolution, interval) = capture_mode(quality)?;
+        let options = client.request(
+            "GetInputPropertiesListPropertyItems",
+            json!({"inputName":selected,"propertyName":"resolution"}),
+        )?;
+        if !advertised(&options, &json!(resolution)) {
+            return Err(format!(
+                "Nguồn capture không công bố chế độ {resolution}; giữ nguyên cấu hình OBS."
+            ));
+        }
+        settings["res_type"] = 1.into();
+        settings["resolution"] = resolution.into();
+        settings["frame_interval"] = interval.into();
+    }
+    if buffering != "keep" {
+        settings["buffering"] = match buffering {
+            "auto" => 0,
+            "on" => 1,
+            "off" => 2,
+            _ => return Err("Bộ đệm capture không hợp lệ.".into()),
+        }
+        .into();
+    }
+    let changed = settings
+        .as_object()
+        .unwrap()
+        .iter()
+        .any(|(key, value)| current["inputSettings"][key] != *value);
+    if !changed {
+        return Ok(());
+    }
+    for request in ["GetStreamStatus", "GetRecordStatus"] {
+        if client.request(request, json!({}))?["outputActive"] == true {
+            return Err(
+                "OBS đang stream hoặc ghi hình. Dừng đầu ra trước khi đổi chế độ capture.".into(),
+            );
+        }
+    }
+    let backup = root()?.join("naqex-source-backups");
+    std::fs::create_dir_all(&backup).map_err(|e| e.to_string())?;
+    let path = backup.join(format!("{:x}.json", Sha256::digest(selected.as_bytes())));
+    if !path.exists() {
+        std::fs::write(
+            path,
+            serde_json::to_vec_pretty(&current).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let result = (|| {
+        client.request(
+            "SetInputSettings",
+            json!({"inputName":selected,"inputSettings":settings,"overlay":true}),
+        )?;
+        // FPS choices depend on the selected resolution/format, so query after applying the candidate.
+        if quality != "keep" {
+            let (_, interval) = capture_mode(quality)?;
+            let options = client.request(
+                "GetInputPropertiesListPropertyItems",
+                json!({"inputName":selected,"propertyName":"frame_interval"}),
+            )?;
+            if !advertised(&options, &json!(interval)) {
+                return Err(format!("Card không công bố đúng chế độ {quality}; đã yêu cầu khôi phục thiết lập trước."));
+            }
+        }
+        let after = client.request("GetInputSettings", json!({"inputName":selected}))?;
+        if settings
+            .as_object()
+            .unwrap()
+            .iter()
+            .any(|(key, value)| after["inputSettings"][key] != *value)
+        {
+            return Err("OBS chưa giữ đúng chế độ capture đã chọn.".into());
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        client.request("SetInputSettings", json!({"inputName":selected,"inputSettings":current["inputSettings"],"overlay":false}))
+            .map_err(|rollback| format!("{error} Không khôi phục được: {rollback}"))?;
+        return Err(error);
+    }
+    Ok(())
+}
+
 pub fn preview(
     source: &str,
     fullscreen: bool,
@@ -414,60 +532,7 @@ pub fn preview(
         return Err("Nguồn capture đã lưu không có trong scene collection OBS hiện tại.".into());
     }
     let monitor = if fullscreen { 0 } else { -1 };
-    if quality != "keep" || buffering != "keep" {
-        let current = client.request("GetInputSettings", json!({"inputName":selected}))?;
-        let mut settings = json!({});
-        if quality != "keep" {
-            let (resolution, fps) = match quality {
-                "720p30" => ("1280x720", 30),
-                "1080p30" => ("1920x1080", 30),
-                "1080p60" => ("1920x1080", 60),
-                _ => return Err("Preset capture không hợp lệ.".into()),
-            };
-            let options = client.request(
-                "GetInputPropertiesListPropertyItems",
-                json!({"inputName":selected,"propertyName":"resolution"}),
-            )?;
-            if !options["propertyItems"]
-                .as_array()
-                .is_some_and(|items| items.iter().any(|item| item["itemValue"] == resolution))
-            {
-                return Err(format!(
-                    "Nguồn capture không công bố chế độ {resolution}; giữ nguyên cấu hình OBS."
-                ));
-            }
-            settings["res_type"] = 1.into();
-            settings["resolution"] = resolution.into();
-            settings["frame_interval"] = (10_000_000 / fps).into();
-        }
-        if buffering != "keep" {
-            settings["buffering"] = match buffering {
-                "auto" => 0,
-                "on" => 1,
-                "off" => 2,
-                _ => return Err("Bộ đệm capture không hợp lệ.".into()),
-            }
-            .into();
-        }
-        let backup = root()?.join("naqex-source-backups");
-        std::fs::create_dir_all(&backup).map_err(|e| e.to_string())?;
-        let name = format!("{:x}.json", Sha256::digest(selected.as_bytes()));
-        let path = backup.join(name);
-        if !path.exists() {
-            std::fs::write(
-                path,
-                serde_json::to_vec_pretty(&current).map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?;
-        }
-        if let Err(error) = client.request(
-            "SetInputSettings",
-            json!({"inputName":selected,"inputSettings":settings,"overlay":true}),
-        ) {
-            let _=client.request("SetInputSettings",json!({"inputName":selected,"inputSettings":current["inputSettings"],"overlay":false}));
-            return Err(error);
-        }
-    }
+    configure_capture(&client, selected, quality, buffering)?;
     let obs_pid = crate::processes::list()?
         .into_iter()
         .find(|p| p.image.ends_with("\\obs64.exe"))
@@ -508,6 +573,102 @@ pub fn preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn capture_presets_require_enabled_exact_modes() {
+        for (key, _) in CAPTURE_PRESETS.iter().skip(1) {
+            let (resolution, interval) = capture_mode(key).unwrap();
+            assert!(matches!(resolution, "1280x720" | "1920x1080"));
+            assert_eq!(interval, if key.ends_with("60") { 166666 } else { 333333 });
+        }
+        assert!(capture_mode("720p120").is_err());
+        let options = json!({"propertyItems":[
+            {"itemValue":166666,"itemEnabled":false},
+            {"itemValue":333333,"itemEnabled":true}
+        ]});
+        assert!(!advertised(&options, &json!(166666)));
+        assert!(advertised(&options, &json!(333333)));
+        assert!(!advertised(&options, &json!(166833)));
+    }
+    #[test]
+    #[ignore = "Temporarily changes an idle OBS capture source; run explicitly on receiver"]
+    fn receiver_capture_presets_apply_and_restore() -> Result<(), String> {
+        let config: Value = serde_json::from_slice(
+            &std::fs::read(root()?.join("plugin_config/obs-websocket/config.json"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let client = Client::connect(config["server_port"].as_u64().unwrap_or(4455) as u16)?;
+        client.identify(config["server_password"].as_str().unwrap_or(""))?;
+        for kind in ["GetStreamStatus", "GetRecordStatus"] {
+            if client.request(kind, json!({}))?["outputActive"] == true {
+                return Err("OBS output active; test skipped.".into());
+            }
+        }
+        let inputs = client.request("GetInputList", json!({"inputKind":"dshow_input"}))?;
+        let list = inputs["inputs"].as_array().ok_or("No capture input")?;
+        if list.len() != 1 {
+            return Err("Capture input is ambiguous".into());
+        }
+        let source = list[0]["inputName"].as_str().ok_or("Missing input name")?;
+        let original = client.request("GetInputSettings", json!({"inputName":source}))?;
+        let result = (|| {
+            for quality in ["720p60", "1080p30", "1080p60"] {
+                configure_capture(&client, source, quality, "keep")?;
+                let (resolution, _) = capture_mode(quality)?;
+                let (width, height) = resolution.split_once('x').unwrap();
+                let expected = (
+                    width.parse::<u32>().unwrap(),
+                    height.parse::<u32>().unwrap(),
+                );
+                let mut dimensions = (0, 0);
+                for _ in 0..10 {
+                    std::thread::sleep(Duration::from_millis(300));
+                    let path = std::env::temp_dir()
+                        .join(format!("naqex-preset-{}.png", std::process::id()));
+                    client.request("SaveSourceScreenshot", json!({"sourceName":source,"imageFormat":"png","imageFilePath":path.to_string_lossy()}))?;
+                    let bytes = std::fs::read(&path);
+                    let _ = std::fs::remove_file(path);
+                    let png = bytes.map_err(|e| e.to_string())?;
+                    if png.len() < 24 || &png[..8] != b"\x89PNG\r\n\x1a\n" {
+                        return Err("Invalid PNG snapshot".into());
+                    }
+                    dimensions = (
+                        u32::from_be_bytes(png[16..20].try_into().unwrap()),
+                        u32::from_be_bytes(png[20..24].try_into().unwrap()),
+                    );
+                    if dimensions == expected {
+                        break;
+                    }
+                }
+                if dimensions != expected {
+                    return Err(format!(
+                        "Capture dimensions differ for {quality}: {dimensions:?}"
+                    ));
+                }
+                println!("Capture {quality}: exact enabled FPS advertised, settings retained, source screenshot {}x{}", dimensions.0, dimensions.1);
+            }
+            Ok(())
+        })();
+        client.request(
+            "SetInputSettings",
+            json!({"inputName":source,"inputSettings":original["inputSettings"],"overlay":false}),
+        )?;
+        let restored = client.request("GetInputSettings", json!({"inputName":source}))?;
+        for key in [
+            "resolution",
+            "frame_interval",
+            "res_type",
+            "video_format",
+            "buffering",
+        ] {
+            if restored["inputSettings"][key] != original["inputSettings"][key] {
+                return Err(format!("Capture restore failed for {key}"));
+            }
+        }
+        result?;
+        println!("Original capture settings restored; no stream/record started.");
+        Ok(())
+    }
     #[test]
     fn obs_auth_uses_two_base64_sha256_steps() {
         let result = authentication("secret", "salt", "challenge");

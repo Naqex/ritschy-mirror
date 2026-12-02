@@ -24,6 +24,8 @@ Version 0.5.4 extends playback gain to 300%, remembers the preview on/off choice
 and adds temporary local-output muting while the secondary PC sends audio.
 Version 0.5.5 adds a lightweight highlight shoulder for HDR→SDR with preserved
 midtones and brighter diffuse whites, alongside the existing tone operators.
+Version 0.5.6 adds 720p60 alongside 1080p30, 1080p60 and the retained 720p30
+capture presets, with exact enabled FPS validation and rollback on failure.
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
 but a saved 0.5.0 config should not be reopened using an older executable. Keep
@@ -50,6 +52,19 @@ That file stores local endpoint selections; no pairing key is needed.
 Display device paths, playback endpoint IDs, application paths and window
 identities are remembered. Raw HWND/PID/GDI identifiers are never trusted after
 reopening. Missing sources wait for a match; ambiguous windows require selection.
+
+## Preset capture trên máy phụ
+
+Trong **Hình ảnh → Chế độ capture**, chọn **720p60**, **1080p30** hoặc
+**1080p60**; vẫn có **720p30** và **Giữ thiết lập OBS**. Lựa chọn tự lưu. Đóng rồi
+mở lại xem trước để áp dụng; app kiểm tra độ phân giải/FPS card công bố và trả
+lại thiết lập trước nếu bị từ chối. Khi OBS đang stream/ghi hình, thay đổi capture
+sẽ bị chặn tới khi đầu ra dừng; mở preview với thiết lập không đổi vẫn được.
+
+Các preset chỉ chỉnh nguồn USB capture. Chúng không tự thay đổi độ phân giải
+màn HDMI/Dell, canvas hoặc độ phân giải/FPS xuất stream trong OBS. Định dạng nén,
+màu sắc, âm thanh và bộ mã hóa OBS giữ nguyên. Chọn 720p60 khi ưu tiên giảm số
+pixel capture mà vẫn giữ chuyển động 60fps; mức giảm tải thực tế cần đo trên card.
 
 ## HDR → SDR
 

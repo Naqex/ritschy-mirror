@@ -1298,12 +1298,7 @@ impl State {
             ),
             (
                 OBS_QUALITY,
-                vec![
-                    "Giữ thiết lập OBS",
-                    "720p · 30 fps",
-                    "1080p · 30 fps",
-                    "1080p · 60 fps",
-                ],
+                obs::CAPTURE_PRESETS.iter().map(|v| v.1).collect(),
             ),
             (
                 OBS_BUFFERING,
@@ -1364,12 +1359,10 @@ impl State {
         select(
             self.hwnd,
             OBS_QUALITY,
-            match self.config.obs_quality.as_str() {
-                "720p30" => 1,
-                "1080p30" => 2,
-                "1080p60" => 3,
-                _ => 0,
-            },
+            obs::CAPTURE_PRESETS
+                .iter()
+                .position(|v| v.0 == self.config.obs_quality)
+                .unwrap_or(0),
         );
         select(
             self.hwnd,
@@ -1972,13 +1965,10 @@ impl State {
                 *selected = d.stable_id.clone();
             }
         }
-        self.config.obs_quality = match index(self.hwnd, OBS_QUALITY) {
-            Some(1) => "720p30",
-            Some(2) => "1080p30",
-            Some(3) => "1080p60",
-            _ => "keep",
-        }
-        .into();
+        self.config.obs_quality = obs::CAPTURE_PRESETS
+            .get(index(self.hwnd, OBS_QUALITY).unwrap_or(0))
+            .map_or("keep", |v| v.0)
+            .into();
         self.config.obs_buffering = match index(self.hwnd, OBS_BUFFERING) {
             Some(1) => "auto",
             Some(2) => "off",
@@ -2116,6 +2106,11 @@ impl State {
             self.filter_apps();
             self.schedule_save();
             self.layout();
+            return Ok(());
+        }
+        if matches!(id, OBS_QUALITY | OBS_BUFFERING) && notification == CBN_SELCHANGE {
+            self.schedule_save();
+            self.note = "Đã chọn · mở lại xem trước để áp dụng capture".into();
             return Ok(());
         }
         if id == PRESET && notification == CBN_SELCHANGE {
@@ -3103,6 +3098,13 @@ impl State {
         self.smoke = false;
         let result = (|| {
             set_text(self.hwnd, GAMMA, "1.15");
+            for (i, (key, _)) in obs::CAPTURE_PRESETS.iter().enumerate() {
+                select(self.hwnd, OBS_QUALITY, i);
+                self.flush_save()?;
+                if Config::load(&path)?.obs_quality != *key {
+                    return Err("Preset capture chưa tự lưu đúng.".into());
+                }
+            }
             unsafe {
                 SendMessageW(
                     control(self.hwnd, RETURN_GAIN),
@@ -3154,6 +3156,14 @@ impl State {
                 LPARAM((self.config.return_gain * 100.0).round() as isize),
             );
         }
+        select(
+            self.hwnd,
+            OBS_QUALITY,
+            obs::CAPTURE_PRESETS
+                .iter()
+                .position(|v| v.0 == self.config.obs_quality)
+                .unwrap_or(0),
+        );
         self.write_image_controls();
         let _ = std::fs::remove_file(path);
         result

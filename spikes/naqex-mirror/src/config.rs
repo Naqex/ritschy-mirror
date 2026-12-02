@@ -231,7 +231,7 @@ impl Config {
         self.image.validate()?;
         if !matches!(
             self.obs_quality.as_str(),
-            "keep" | "720p30" | "1080p30" | "1080p60"
+            "keep" | "720p30" | "720p60" | "1080p30" | "1080p60"
         ) || !matches!(self.obs_buffering.as_str(), "keep" | "auto" | "off" | "on")
         {
             return Err("Chế độ capture OBS không hợp lệ.".into());

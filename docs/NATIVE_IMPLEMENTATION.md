@@ -1,5 +1,44 @@
 # Native prototype implementation and verification
 
+## Version 0.5.6 — capture presets, 2026-12-02
+
+The secondary capture selector now includes 720p60, 1080p30 and 1080p60, alongside
+keep and the previous 720p30. UI labels and config keys share one ordered preset
+catalog; legacy saved string keys retain their meaning. All choices use the
+existing 500ms autosave and are applied when preview is opened/reopened. A status
+message explains that selection is saved pending reopening. No source setting is
+changed merely by selecting a preset or deploying this version.
+
+The source settings transaction is extracted from preview creation. It checks
+that the resolution is enabled, applies the candidate, queries the FPS choices
+for that resolution/format, rejects disabled or nonmatching intervals, and reads
+settings back. Any failure restores the prior source settings; rollback failure
+is reported. Changes are blocked while OBS stream/record output is active;
+unchanged settings are not reapplied. This avoids silently accepting a listed
+but disabled FPS, as OBS can list the selected unsupported value too. Reference:
+[OBS DirectShow source](https://github.com/obsproject/obs-studio/blob/master/plugins/win-dshow/win-dshow.cpp).
+
+These presets affect USB capture input only. Native HDMI/Dell display mode,
+OBS canvas/output size and stream FPS, codec, color and audio settings remain
+independent. No audio codec/transport or per-application mute behavior changed.
+
+Focused verification: preset mapping/enabled-exact-mode test passed. UI smoke
+passed on both PCs, including saving/reloading every preset through the native
+combobox, existing gain/preview/mute autosave and layout/scroll/tray checks.
+GNU Release build passed (22.32s final incremental build), executable 1221120 bytes,
+SHA256 `E7C4EB269C95E9180802E23EEAA25714F7FA38B4BA99FBF66DCFE8F2697572C7`.
+The same executable is deployed to both PCs; UI processes are responding.
+
+Receiver hardware test initially could not connect because OBS was closed and
+then waiting for crash recovery. The owner chose Run Normally. The opted-in
+native test then passed in 4.86s: applied 720p60, 1080p30 and 1080p60 through the
+production settings function, checked exact enabled intervals/settings, saved and
+read source PNG dimensions, then restored prior capture settings. OBS log confirmed
+1280x720/60, 1920x1080/30 and 1920x1080/60, all MJPEG. Final source state is again
+1920x1080/60; app preference remains keep, preview remains stopped. No stream or
+record output was started. Mode setup and source-size checks do not measure unique
+frame cadence, game latency or CPU/GPU savings. No benchmark/full suite was run.
+
 ## Version 0.5.5 — HDR diffuse-white preservation, 2026-12-02
 
 The previously selected extended-Reinhard luminance operator compresses the whole
