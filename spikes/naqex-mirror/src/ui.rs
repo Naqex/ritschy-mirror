@@ -1312,8 +1312,7 @@ impl State {
         for item in &mut self.items {
             if item.page == Some(Page::Video)
                 && matches!(item.visibility, Visibility::Main)
-                && item.bounds[1] >= 312
-                && item.id != VIDEO_DETAILS
+                && (item.bounds[1] >= 390 || matches!(item.id, VIDEO | VIDEO_STATE | CURSOR))
             {
                 item.bounds[1] += 84;
             }
@@ -1592,6 +1591,67 @@ impl State {
         }
         Ok(())
     }
+    fn missing_job_sources(&self, job: usize) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        let listening = self
+            .devices
+            .iter()
+            .any(|d| d.id == self.config.listening_device);
+        match job {
+            0 => {
+                if self.config.source_display.is_empty() {
+                    missing.push("màn hình/cửa sổ nguồn");
+                }
+                if self.config.target_display.is_empty() {
+                    missing.push("màn hình xuất");
+                }
+            }
+            1 => {
+                if !self.devices.iter().any(|d| d.id == self.config.hdmi_device) {
+                    missing.push("đầu ra HDMI");
+                }
+                if !listening {
+                    missing.push("loa nghe");
+                }
+            }
+            _ => match self.config.role {
+                Role::Gaming if !listening => missing.push("loa nghe"),
+                Role::Secondary
+                    if self.config.audio_source != AudioSource::System
+                        && self.config.return_apps.is_empty() =>
+                {
+                    missing.push("ứng dụng gửi tiếng")
+                }
+                _ => {}
+            },
+        }
+        missing
+    }
+    fn waiting_sources(&self) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        if !self.config.resume_on_launch {
+            return missing;
+        }
+        for (i, enabled) in [
+            self.config.video_enabled,
+            self.config.bridge_enabled,
+            self.config.network_enabled,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if !enabled || self.restore_attempted[i] || (i < 2 && self.config.role != Role::Gaming)
+            {
+                continue;
+            }
+            for source in self.missing_job_sources(i) {
+                if !missing.contains(&source) {
+                    missing.push(source);
+                }
+            }
+        }
+        missing
+    }
     fn restore_jobs(&mut self) {
         if self.smoke || !self.config.resume_on_launch || self.closing {
             return;
@@ -1605,30 +1665,7 @@ impl State {
             if !on || self.restore_attempted[i] {
                 continue;
             }
-            let ready = match i {
-                0 => {
-                    !self.config.source_display.is_empty() && !self.config.target_display.is_empty()
-                }
-                1 => {
-                    self.devices.iter().any(|d| d.id == self.config.hdmi_device)
-                        && self
-                            .devices
-                            .iter()
-                            .any(|d| d.id == self.config.listening_device)
-                }
-                _ => match self.config.role {
-                    Role::Gaming => self
-                        .devices
-                        .iter()
-                        .any(|d| d.id == self.config.listening_device),
-                    Role::Secondary => {
-                        self.config.audio_source == AudioSource::System
-                            || !self.config.return_apps.is_empty()
-                    }
-                },
-            };
-            if !ready {
-                self.note = "Đang chờ nguồn đã lưu…".into();
+            if !self.missing_job_sources(i).is_empty() {
                 continue;
             }
             self.restore_attempted[i] = true;
@@ -2811,6 +2848,16 @@ impl State {
                 state,
                 match job {
                     Some(j) if j.is_stopping() => "Đang dừng…",
+                    Some(j)
+                        if id == NETWORK
+                            && self.config.role == Role::Gaming
+                            && !j
+                                .network_stats
+                                .connected
+                                .load(std::sync::atomic::Ordering::Relaxed) =>
+                    {
+                        "Đang chờ máy phụ"
+                    }
                     Some(_) => "Đang hoạt động",
                     None => "Đã dừng",
                 },
@@ -2904,10 +2951,13 @@ impl State {
                 let _ = EnableWindow(control(self.hwnd, id), enabled && !self.closing);
             }
         }
+        let missing = self.waiting_sources();
         let status = if self.closing {
             "Đang dừng ứng dụng…".into()
         } else if self.error.is_some() {
             "Có lỗi cần kiểm tra".into()
+        } else if !missing.is_empty() {
+            format!("Chờ: {} · chọn lại thiết bị", missing.join(", "))
         } else if !self.note.is_empty() {
             self.note.clone()
         } else {
@@ -3154,6 +3204,7 @@ impl State {
             1 => {
                 self.autosave_smoke()?;
                 self.app_picker_smoke()?;
+                self.source_recovery_smoke()?;
                 let old = self.config.clone();
                 let fps = index(self.hwnd, FPS).unwrap_or(1);
                 select(self.hwnd, FPS, 2);
@@ -3212,6 +3263,26 @@ impl State {
                     self.dpi = dpi;
                     self.make_fonts();
                     self.layout();
+                    let label = self
+                        .items
+                        .iter()
+                        .find(|item| text(self.hwnd, item.id) == "FPS xuất HDMI")
+                        .ok_or("Thiếu nhãn FPS HDMI")?;
+                    let mut label_rect = RECT::default();
+                    let mut combo_rect = RECT::default();
+                    let mut details_rect = RECT::default();
+                    unsafe {
+                        GetWindowRect(label.hwnd, &mut label_rect).map_err(|e| e.to_string())?;
+                        GetWindowRect(control(self.hwnd, FPS), &mut combo_rect)
+                            .map_err(|e| e.to_string())?;
+                        GetWindowRect(control(self.hwnd, VIDEO_DETAILS), &mut details_rect)
+                            .map_err(|e| e.to_string())?;
+                    }
+                    if (label_rect.top - combo_rect.top).abs() > self.scale(8)
+                        || label_rect.bottom > details_rect.top
+                    {
+                        return Err("Nhãn FPS lệch hàng hoặc chồng dòng độ phân giải.".into());
+                    }
                 }
                 self.dpi = original;
                 self.make_fonts();
@@ -3243,6 +3314,43 @@ impl State {
             _ => {}
         }
         self.smoke_step += 1;
+        Ok(())
+    }
+    fn source_recovery_smoke(&mut self) -> Result<(), String> {
+        let original = self.config.clone();
+        let devices = std::mem::take(&mut self.devices);
+        let attempted = self.restore_attempted;
+        let result: Result<(), String> = (|| {
+            self.restore_attempted = [false; 3];
+            self.config.role = Role::Gaming;
+            self.config.resume_on_launch = true;
+            self.config.video_enabled = false;
+            self.config.bridge_enabled = true;
+            self.config.network_enabled = true;
+            self.config.hdmi_device = "missing-hdmi".into();
+            self.config.listening_device = "selected-usb".into();
+            if self.waiting_sources() != ["đầu ra HDMI", "loa nghe"] {
+                return Err("Thông báo chờ chưa xác định đúng đầu ra audio bị thiếu.".into());
+            }
+            self.devices.push(audio::AudioDevice {
+                id: self.config.listening_device.clone(),
+                name: "Test speakers".into(),
+                is_default: true,
+            });
+            if self.waiting_sources() != ["đầu ra HDMI"] {
+                return Err("Đầu ra đã có vẫn bị báo thiếu.".into());
+            }
+            self.config.bridge_enabled = false;
+            if !self.waiting_sources().is_empty() {
+                return Err("Luồng đã tắt vẫn bị báo chờ nguồn.".into());
+            }
+            Ok(())
+        })();
+        self.config = original;
+        self.devices = devices;
+        self.restore_attempted = attempted;
+        result?;
+        println!("UI recovery: missing HDMI/speakers identified independently; disabled jobs do not wait.");
         Ok(())
     }
     fn app_picker_smoke(&mut self) -> Result<(), String> {
@@ -3717,6 +3825,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                     "output_resolution":state.config.output_resolution, "output_options":state.output_resolutions,
                     "ui": {"page":state.page.title(), "audio":text(state.hwnd, AUDIO_STATS),
                         "video":text(state.hwnd, VIDEO_DETAILS), "capture":text(state.hwnd, OBS_DETAILS),
+                        "status":text(state.hwnd, STATUS), "has_error":state.error.is_some(),
                         "preview_alive":state.preview.as_ref().is_some_and(obs::EmbeddedPreview::is_alive)},
                     "video":state.video.as_ref().map(|job| {
                         use std::sync::atomic::Ordering::Relaxed;

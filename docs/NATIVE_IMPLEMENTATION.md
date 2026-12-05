@@ -1,5 +1,51 @@
 # Native prototype implementation and verification
 
+## Version 0.5.10 — PC-upgrade selections and video controls, 2026-12-06
+
+The screenshot showed a displaced HDMI FPS label and a generic saved-source wait
+while both video selectors were valid. These were separate causes. The video-page
+offset shifted the FPS label at y313 but left its selector at y308; the offset is
+now restricted to the lower image controls and the video start/state/cursor group.
+Native UI smoke checks the actual label/selector rectangles at96/144/192DPI.
+
+Startup readiness and its visible missing-source list now use the same function.
+Missing HDMI, listening output, source display/window, target display and selected
+audio apps are named individually; missing outputs in different jobs are deduped.
+Disabled jobs do not show a wait. A running gaming receiver without current packets
+shows `Đang chờ máy phụ`. The on-demand snapshot adds UI status/has_error fields.
+No automatic reassignment by similar device names was introduced.
+
+On the upgraded main PC, display3 was1920x1080HDR and display2 was the separate
+1920x1080SDR `HD TO USB` capture output. Dell no longer shares its output.
+The saved capture-audio endpoint no longer existed, default playback was a Dell
+endpoint, and the saved UDP bind referenced the previous local IPv4 address.
+The repair backed up config/executable, remembered the selected display pair,
+selected the unique active `HD TO USB` audio endpoint, restored the already saved
+USB speakers as console/media default, and bound the receiver to0.0.0.0 at its
+existing port so a future local DHCP change does not invalidate the bind. The
+configured sender address/port filter and existing firewall rule were retained.
+All machine IDs and address values remain in ignored local deployment files.
+
+A 3s Release video diagnostic on the current display3→display2 pair presented
+85frames/67idle checks at1920x1080; WGC borderless permission returned Allowed.
+A separate3s HDMI bridge diagnostic captured142079frames and rendered143520,
+with zero capture-queue drops. Its1920underrun frames include startup; these
+counters are API progress evidence, not human listening or receiver acceptance.
+After restoring the desktop app, video, HDMI audio and LAN receiver jobs were
+present and reported no failure. The laptop was off by owner confirmation, so
+receiver-side picture/audio and the laptop's stored gaming-PC peer address could
+not be checked or changed. No Computer Use, input-sharing or driver changes.
+
+Final Release build passed in1m08s; executable1293312bytes, SHA256
+`C3312DDC7DD9F1E7778100149ECEB9B776A89D7DAECFCB1FDDA95ECA40907477`.
+Native UI smoke passed, including missing-HDMI/listening-output recovery labels,
+disabled-job handling, actual FPS label alignment at96/144/192DPI and the existing
+autosave/scroll/tray checks. The deployed0.5.10 snapshot reported no UI/worker
+failure,1011presented frames at1920x1080,1818719captured audio frames and1819680
+rendered frames. The UDP receiver was bound to its configured port and waiting
+without a sender; no LAN packet delivery was claimed. Startup/hidden preferences
+were preserved. No unchanged audio suite, benchmark or reboot was repeated.
+
 ## Version 0.5.9 — native lifecycle and audio hardening, 2026-12-02
 
 The pass covered the active Rust capture/render, WASAPI, UDP, configuration,

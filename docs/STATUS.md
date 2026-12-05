@@ -1,10 +1,18 @@
 # Project status — Naqex Mirror
 
-Updated: 2026-12-02. Owner approved executing the Rust/D3D11/WASAPI dual-PC
-design, including selected-app return audio over LAN and the existing shared
-capture-card/Dell passthrough. Four GPU outputs are occupied. No Computer Use.
+Updated: 2026-12-06. Owner approved executing the Rust/D3D11/WASAPI dual-PC
+design, including selected-app return audio over LAN. After the PC upgrade,
+capture card and Dell now use separate outputs; the old passthrough constraint
+no longer applies. Current main selection is HDR display3 → SDR HD TO USB
+display2. Laptop was off during this repair. No Computer Use.
 
-The current native source version is 0.5.9. The hardening pass preserves causal
+The current native source version is 0.5.10. The HDMI FPS label remains aligned
+with its selector, startup status names missing devices, and an idle LAN receiver
+shows that it is waiting for the secondary PC. The local PC-upgrade repair
+reselected capture HDMI audio, restored USB default playback, and replaced a
+stale local IP bind. Receiver-side acceptance awaits the powered-on laptop.
+
+The 0.5.9 hardening pass preserves causal
 worker errors, waits for saved audio apps at startup, limits multi-app mix peaks,
 discards stale source PCM after sender stalls, and preserves remaining mute
 recovery work without overwriting outputs already restored. Configuration I/O is
@@ -14,8 +22,9 @@ while retaining later Windows display layout/format changes. Focused evidence
 and explicit remaining limits are in `docs/NATIVE_IMPLEMENTATION.md`.
 Audio transport/mixing now uses scoped MMCSS and the sender's high-resolution
 5ms clock. The final short receiver window had zero drops, concealment,
-rebuffering and playback underruns; this is not multi-hour acceptance. Same final
-executable is deployed on both PCs with saved preferences retained.
+rebuffering and playback underruns; this is not multi-hour acceptance. The same
+0.5.9 executable was deployed on both PCs with saved preferences retained;
+0.5.10 is currently deployed on main only while the laptop is off.
 
 The 0.5.8 update puts capture presets above preview,
 explicit input/HDMI resolution and OBS-configured resolution/FPS are shown,

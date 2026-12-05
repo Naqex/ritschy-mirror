@@ -34,6 +34,9 @@ and requests borderless WGC asynchronously.
 Version 0.5.9 hardens worker failures, startup source waiting, mute recovery,
 config writes and OBS preview lifecycle. Multi-app mixing uses a linked peak
 limiter; sender stalls discard the corresponding old PCM instead of replaying it.
+Version 0.5.10 fixes the HDMI FPS label alignment and identifies missing startup
+devices individually. A running receiver without its sender shows that it is
+waiting for the secondary PC.
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
 but a saved 0.5.0 config should not be reopened using an older executable. Keep
