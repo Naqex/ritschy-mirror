@@ -3,7 +3,7 @@ use crate::{
     config::{self, AudioSource, CaptureMode, Config, Role},
     edges, input_share, obs, startup,
     supervisor::Job,
-    video,
+    usage, video,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -74,7 +74,6 @@ const AUDIO_MODE: usize = 138;
 const APP_MULTI: usize = 139;
 const EXCLUDE_OBS: usize = 140;
 const OBS_SOURCE: usize = 141;
-const OBS_FULLSCREEN: usize = 142;
 const OBS_QUALITY: usize = 143;
 const OBS_BUFFERING: usize = 144;
 const CURSOR: usize = 145;
@@ -105,6 +104,11 @@ const RETURN_PERCENT: usize = 306;
 const WINDOW_LABEL: usize = 307;
 const TITLE: usize = 308;
 const COPYRIGHT: usize = 309;
+const USAGE: usize = 312;
+const USAGE_DETAILS: usize = 313;
+const OBS_SOURCE_LABEL: usize = 314;
+const OBS_QUALITY_LABEL: usize = 315;
+const OBS_BUFFERING_LABEL: usize = 316;
 const TAB_FIRST: usize = 400;
 const MENU_SHOW: usize = 501;
 const MENU_STOP: usize = 502;
@@ -274,6 +278,40 @@ struct State {
     obs_info_dirty: bool,
     edges: Option<edges::Job>,
     edge_attempted: String,
+    usage: Option<usage::Sampler>,
+    usage_snapshot: usage::Snapshot,
+}
+fn secondary_video_bounds(id: usize, width: i32, height: i32, wide: bool) -> Option<[i32; 4]> {
+    let (source_width, quality_x, quality_width, buffer_x, buffer_width, row_y) = if wide {
+        let source = (width - 24) * 42 / 100;
+        let quality = (width - 24) * 34 / 100;
+        (
+            source,
+            source + 12,
+            quality,
+            source + quality + 24,
+            width - source - quality - 24,
+            0,
+        )
+    } else {
+        let quality = (width - 12) * 60 / 100;
+        (width, 0, quality, quality + 12, width - quality - 12, 54)
+    };
+    let toolbar = if wide { 64 } else { 116 };
+    let top = if wide { 112 } else { 192 };
+    Some(match id {
+        OBS_SOURCE_LABEL => [0, 0, source_width, 22],
+        OBS_SOURCE => [0, 24, source_width, 30],
+        OBS_QUALITY_LABEL => [quality_x, row_y, quality_width, 22],
+        OBS_QUALITY => [quality_x, row_y + 24, quality_width, 30],
+        OBS_BUFFERING_LABEL => [buffer_x, row_y, buffer_width, 22],
+        OBS_BUFFERING => [buffer_x, row_y + 24, buffer_width, 30],
+        PREVIEW => [0, toolbar, 164, 36],
+        OBS_DETAILS if wide => [176, toolbar + 7, (width - 176).max(90), 26],
+        OBS_DETAILS => [0, toolbar + 44, width, 26],
+        PREVIEW_HOST => [0, top, width, (height - top).max(96)],
+        _ => return None,
+    })
 }
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
@@ -604,8 +642,14 @@ impl State {
         style: WINDOW_STYLE,
     ) -> Result<(), String> {
         self.next_label += 1;
+        let label_id = match id {
+            OBS_SOURCE => OBS_SOURCE_LABEL,
+            OBS_QUALITY => OBS_QUALITY_LABEL,
+            OBS_BUFFERING => OBS_BUFFERING_LABEL,
+            _ => self.next_label,
+        };
         self.item(
-            self.next_label,
+            label_id,
             Some(page),
             visibility,
             w!("STATIC"),
@@ -770,6 +814,17 @@ impl State {
             Font::Body,
         )?;
         self.item(
+            USAGE,
+            None,
+            Visibility::All,
+            w!("STATIC"),
+            "Mirror · Đang đọc tài nguyên…",
+            WINDOW_STYLE(0),
+            [24, 0, 800, 24],
+            true,
+            Font::Body,
+        )?;
+        self.item(
             ERROR_DETAILS,
             None,
             Visibility::All,
@@ -905,7 +960,7 @@ impl State {
         self.label(
             Page::Audio,
             Visibility::Main,
-            "Âm thanh từ máy phụ",
+            "Âm thanh từ máy streaming",
             224,
             Font::Heading,
         )?;
@@ -920,7 +975,7 @@ impl State {
         self.label(
             Page::Audio,
             Visibility::Secondary,
-            "Gửi âm thanh về máy chính",
+            "Gửi âm thanh về máy gaming",
             0,
             Font::Heading,
         )?;
@@ -982,7 +1037,7 @@ impl State {
             Some(Page::Audio),
             Visibility::Secondary,
             w!("BUTTON"),
-            "Tắt tiếng máy phụ khi gửi",
+            "Tắt tiếng máy streaming khi gửi",
             WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
             [176, 206, 616, 28],
             true,
@@ -1082,14 +1137,14 @@ impl State {
             Page::Connection,
             Visibility::Main,
             EDGE_BELOW,
-            "Máy phụ nằm dưới",
+            "Máy streaming nằm dưới",
             380,
         )?;
         self.combo(
             Page::Connection,
             Visibility::Main,
             EDGE_RIGHT,
-            "Máy phụ ở bên phải",
+            "Máy streaming ở bên phải",
             432,
         )?;
         self.item(
@@ -1107,7 +1162,7 @@ impl State {
             Page::Connection,
             Visibility::All,
             EDGE_HOME,
-            "Về máy chính",
+            "Về máy gaming",
             536,
             220,
         )?;
@@ -1162,6 +1217,17 @@ impl State {
             "Dựa trên RitschyMirror · © 2026 RitschyRigz · MIT",
             WINDOW_STYLE(0),
             [0, 286, 792, 28],
+            true,
+            Font::Body,
+        )?;
+        self.item(
+            USAGE_DETAILS,
+            Some(Page::Settings),
+            Visibility::All,
+            w!("STATIC"),
+            &self.usage_snapshot.details(),
+            WINDOW_STYLE(0),
+            [0, 330, 792, 88],
             true,
             Font::Body,
         )?;
@@ -1241,19 +1307,8 @@ impl State {
             Page::Video,
             Visibility::Secondary,
             OBS_SOURCE,
-            "Nguồn trong OBS",
+            "Nguồn OBS",
             0,
-        )?;
-        self.item(
-            OBS_FULLSCREEN,
-            Some(Page::Video),
-            Visibility::Secondary,
-            w!("BUTTON"),
-            "Phóng to khi xem trước",
-            WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
-            [416, 152, 376, 28],
-            true,
-            Font::Body,
         )?;
         self.button(
             Page::Video,
@@ -1274,7 +1329,7 @@ impl State {
             Page::Video,
             Visibility::Secondary,
             OBS_BUFFERING,
-            "Bộ đệm capture",
+            "Bộ đệm",
             100,
         )?;
         self.item(
@@ -1319,7 +1374,7 @@ impl State {
             }
         }
         for (id, labels) in [
-            (ROLE, vec!["Máy chính", "Máy phụ"]),
+            (ROLE, vec!["Máy gaming", "Máy streaming"]),
             (MODE, vec!["Màn hình", "Cửa sổ", "Ứng dụng toàn màn hình"]),
             (
                 LAYOUT,
@@ -1403,7 +1458,6 @@ impl State {
         check(self.hwnd, RESTORE, self.config.resume_on_launch);
         check(self.hwnd, EXCLUDE_OBS, self.config.exclude_obs);
         check(self.hwnd, MUTE_LOCAL, self.config.mute_local_on_send);
-        check(self.hwnd, OBS_FULLSCREEN, self.config.obs_fullscreen);
         check(self.hwnd, CURSOR, self.config.image.show_cursor);
         check(self.hwnd, EDGE_ON, self.config.edges.enabled);
         select(
@@ -2119,7 +2173,6 @@ impl State {
             .and_then(|i| self.obs_sources.get(i))
             .cloned()
             .unwrap_or_default();
-        self.config.obs_fullscreen = checked(self.hwnd, OBS_FULLSCREEN);
         self.config.image.show_cursor = checked(self.hwnd, CURSOR);
         self.config.edges.enabled = checked(self.hwnd, EDGE_ON);
         for (id, selected) in [
@@ -2443,7 +2496,7 @@ impl State {
         match id {
             VIDEO => {
                 if self.config.role != Role::Gaming {
-                    return Err("Truyền hình chỉ chạy trên máy chính.".into());
+                    return Err("Truyền hình chỉ chạy trên máy gaming.".into());
                 }
                 self.video = Some(Job::video(&self.config)?);
             }
@@ -2543,8 +2596,8 @@ impl State {
         let width = self.unscale(client.right);
         let height = self.unscale(client.bottom);
         let pane_width = (width - 48).max(300);
-        let pane_height = (height - 218).max(60);
-        let preview_height = (pane_height - 264).max(120);
+        let usage_height = if width < 760 { 44 } else { 24 };
+        let pane_height = (height - 224 - usage_height).max(60);
         unsafe {
             let _ = MoveWindow(
                 self.pane,
@@ -2563,11 +2616,9 @@ impl State {
                 if self.config.role == Role::Secondary && matches!(i.id, EDGE_STATUS | EDGE_HOME) {
                     (if i.id == EDGE_STATUS { 380 } else { 432 }) + i.bounds[3] + 24
                 } else if self.config.role == Role::Secondary && i.page == Some(Page::Video) {
-                    if i.id == PREVIEW_HOST {
-                        240 + preview_height + 24
-                    } else {
-                        i.bounds[1] + i.bounds[3] + 24
-                    }
+                    secondary_video_bounds(i.id, pane_width, pane_height, pane_width >= 680)
+                        .map(|b| b[1] + b[3])
+                        .unwrap_or(0)
                 } else if self.config.role == Role::Secondary
                     && matches!(i.id, MUTE_LOCAL | NETWORK | LAN_STATE | AUDIO_STATS)
                 {
@@ -2620,6 +2671,11 @@ impl State {
                         width_item =
                             (width - if self.error.is_some() { 332 } else { 228 }).max(120);
                     }
+                    USAGE => {
+                        y = height - 67 - usage_height;
+                        height_item = usage_height;
+                        width_item = (width - 48).max(200);
+                    }
                     id if (TAB_FIRST..TAB_FIRST + 4).contains(&id) => {
                         width_item = (width - 48 - 24) / 4;
                         x = 24 + (id - TAB_FIRST) as i32 * (width_item + 8);
@@ -2627,13 +2683,15 @@ impl State {
                     _ => {}
                 }
             } else {
-                if self.config.role == Role::Secondary && item.page == Some(Page::Video) {
-                    if item.id == PREVIEW_HOST {
-                        height_item = preview_height;
-                    }
-                }
                 if item.stretch {
                     width_item = (width_item + inner - 812).max(90);
+                }
+                if self.config.role == Role::Secondary && item.page == Some(Page::Video) {
+                    if let Some(bounds) =
+                        secondary_video_bounds(item.id, inner, pane_height, pane_width >= 680)
+                    {
+                        [x, y, width_item, height_item] = bounds;
+                    }
                 }
                 if matches!(item.id, GAME_PERCENT | RETURN_PERCENT) {
                     x = inner - 60;
@@ -2702,8 +2760,8 @@ impl State {
                     item.hwnd,
                     self.scale(x),
                     self.scale(y),
-                    self.scale(width_item),
-                    self.scale(height_item),
+                    self.scale(x + width_item) - self.scale(x),
+                    self.scale(y + height_item) - self.scale(y),
                     false,
                 );
                 let _ = ShowWindow(item.hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
@@ -2885,7 +2943,7 @@ impl State {
                                 .connected
                                 .load(std::sync::atomic::Ordering::Relaxed) =>
                     {
-                        "Đang chờ máy phụ"
+                        "Đang chờ máy streaming"
                     }
                     Some(_) => "Đang hoạt động",
                     None => "Đã dừng",
@@ -3063,6 +3121,25 @@ impl State {
     }
     fn tick(&mut self) {
         let previous_error = self.error.is_some();
+        if !self.smoke {
+            let active =
+                unsafe { IsWindowVisible(self.hwnd).as_bool() && !IsIconic(self.hwnd).as_bool() }
+                    && !self.closing;
+            if active && self.usage.is_none() {
+                match usage::Sampler::start() {
+                    Ok(sampler) => self.usage = Some(sampler),
+                    Err(error) => set_text(self.hwnd, USAGE, &error),
+                }
+            }
+            if let Some(sampler) = self.usage.as_mut() {
+                sampler.set_active(active);
+                if let Some(snapshot) = sampler.latest() {
+                    set_text(self.hwnd, USAGE, &snapshot.summary());
+                    set_text(self.hwnd, USAGE_DETAILS, &snapshot.details());
+                    self.usage_snapshot = snapshot;
+                }
+            }
+        }
         if self
             .preview
             .as_ref()
@@ -3265,27 +3342,7 @@ impl State {
                 }
                 self.config.role = Role::Secondary;
                 self.set_page(Page::Video);
-                if self.page != Page::Video {
-                    return Err("Trang preview chưa hiện trên máy phụ.".into());
-                }
-                let mut preview_rect = RECT::default();
-                let mut pane_rect = RECT::default();
-                unsafe {
-                    GetWindowRect(control(self.hwnd, PREVIEW_HOST), &mut preview_rect)
-                        .map_err(|e| e.to_string())?;
-                    GetWindowRect(self.pane, &mut pane_rect).map_err(|e| e.to_string())?;
-                }
-                let mut preset_rect = RECT::default();
-                unsafe {
-                    GetWindowRect(control(self.hwnd, OBS_QUALITY), &mut preset_rect)
-                        .map_err(|e| e.to_string())?;
-                }
-                if preset_rect.top < pane_rect.top || preset_rect.bottom > preview_rect.top {
-                    return Err("Preset capture vẫn bị đặt dưới preview.".into());
-                }
-                if preview_rect.top < pane_rect.top || preview_rect.bottom > pane_rect.bottom {
-                    return Err("Vùng xem trước bị cắt khỏi trang Hình ảnh.".into());
-                }
+                self.preview_layout_smoke()?;
                 self.config.role = Role::Gaming;
                 self.set_page(Page::Video);
                 let original = self.dpi;
@@ -3344,6 +3401,68 @@ impl State {
             _ => {}
         }
         self.smoke_step += 1;
+        Ok(())
+    }
+    fn preview_layout_smoke(&mut self) -> Result<(), String> {
+        let mut placement = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            GetWindowPlacement(self.hwnd, &mut placement).map_err(|e| e.to_string())?;
+        }
+        for (width, height) in [(620, 600), (900, 720)] {
+            unsafe {
+                SetWindowPos(
+                    self.hwnd,
+                    None,
+                    0,
+                    0,
+                    self.scale(width),
+                    self.scale(height),
+                    SWP_NOMOVE | SWP_NOZORDER,
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            self.layout();
+            let mut pane = RECT::default();
+            let mut preview = RECT::default();
+            let mut scroll = SCROLLINFO {
+                cbSize: size_of::<SCROLLINFO>() as u32,
+                fMask: SIF_ALL,
+                ..Default::default()
+            };
+            unsafe {
+                GetWindowRect(self.pane, &mut pane).map_err(|e| e.to_string())?;
+                GetWindowRect(control(self.hwnd, PREVIEW_HOST), &mut preview)
+                    .map_err(|e| e.to_string())?;
+                GetScrollInfo(self.pane, SB_VERT, &mut scroll).map_err(|e| e.to_string())?;
+            }
+            if preview.top < pane.top
+                || preview.bottom > pane.bottom
+                || scroll.nMax + 1 > scroll.nPage as i32
+            {
+                return Err(format!("Preview chưa vừa cửa sổ hoặc trang vẫn cần cuộn: {width}x{height}, pane={pane:?}, preview={preview:?}, range={}, page={}",scroll.nMax,scroll.nPage));
+            }
+            for id in [OBS_SOURCE, OBS_QUALITY, OBS_BUFFERING, PREVIEW, OBS_DETAILS] {
+                let mut control_rect = RECT::default();
+                unsafe {
+                    GetWindowRect(control(self.hwnd, id), &mut control_rect)
+                        .map_err(|e| e.to_string())?;
+                }
+                if control_rect.left < pane.left
+                    || control_rect.right > pane.right
+                    || control_rect.bottom > preview.top
+                {
+                    return Err(format!("Điều khiển capture bị cắt hoặc chồng lên preview: id={id}, {width}x{height}, pane={pane:?}, control={control_rect:?}, preview={preview:?}, dpi={}",self.dpi));
+                }
+            }
+        }
+        unsafe {
+            SetWindowPlacement(self.hwnd, &placement).map_err(|e| e.to_string())?;
+        }
+        self.layout();
+        println!("UI preview: compact/wide controls and embedded preview fit without scrolling.");
         Ok(())
     }
     fn hdmi_picker_smoke(&mut self) -> Result<(), String> {
@@ -3535,7 +3654,9 @@ impl State {
                 || !saved.preview_enabled
                 || !saved.mute_local_on_send
             {
-                return Err("Chưa tự lưu âm lượng tăng, xem trước hoặc tắt tiếng máy phụ.".into());
+                return Err(
+                    "Chưa tự lưu âm lượng tăng, xem trước hoặc tắt tiếng máy streaming.".into(),
+                );
             }
             self.config.preview_enabled = false;
             self.flush_save()?;
@@ -3655,6 +3776,7 @@ impl Drop for State {
     fn drop(&mut self) {
         self.cancel_jobs();
         self.preview.take();
+        self.usage.take();
         if self.tray_added {
             unsafe {
                 let _ = Shell_NotifyIconW(NIM_DELETE, &self.tray);
@@ -3901,7 +4023,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                         "video":text(state.hwnd, VIDEO_DETAILS), "capture":text(state.hwnd, OBS_DETAILS),
                         "status":text(state.hwnd, STATUS), "has_error":state.error.is_some(),
                         "hdmi_output":text(state.hwnd, HDMI), "listening_output":text(state.hwnd, LISTEN),
+                        "usage":text(state.hwnd,USAGE),
+                        "usage_sampling":state.usage.as_ref().is_some_and(usage::Sampler::is_active),
                         "preview_alive":state.preview.as_ref().is_some_and(obs::EmbeddedPreview::is_alive)},
+                    "usage":state.usage_snapshot,
                     "video":state.video.as_ref().map(|job| {
                         use std::sync::atomic::Ordering::Relaxed;
                         let stats = &job.video_stats;
@@ -4161,6 +4286,8 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         obs_info_dirty: true,
         edges: None,
         edge_attempted: String::new(),
+        usage: None,
+        usage_snapshot: usage::Snapshot::default(),
     };
     if let Err(error) = state.build() {
         unsafe {

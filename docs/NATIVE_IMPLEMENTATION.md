@@ -1,5 +1,56 @@
 # Native prototype implementation and verification
 
+## Version 0.5.12 — responsive embedded preview and process usage, 2026-12-06
+
+The secondary video page now lays out source, resolution/FPS and buffering in
+three columns when wide, or two compact rows when narrow. Preview start/stop is
+immediately above a projector that fills the remaining viewport.
+The earlier fixed 240px top area and bottom margin are removed. A small viewport
+may still need scrolling when controls plus the minimum preview cannot fit.
+
+There is no new fullscreen button or borderless preview mode, per the owner's
+revised scope. The existing legacy maximize-window preference is preserved.
+Preview keeps the same embedded OBS projector, without a new window, video copy
+or codec. Roles are displayed as Máy gaming / Máy streaming, while configuration
+values remain `gaming` / `secondary` for compatibility.
+
+Each machine's fixed resource footer measures only its local Mirror process;
+no peer-usage telemetry is sent over LAN. CPU is the delta of
+kernel+user process time, normalized across active logical processors. RAM is
+working set; Settings also shows private committed bytes. GPU is the busiest
+reported process engine across adapters; dedicated and shared GPU bytes are sums
+of that PID's GPU Process Memory counters. This follows the Windows process GPU
+counter model, not a vendor overlay:
+[GPU counter semantics](https://devblogs.microsoft.com/directx/gpus-in-the-task-manager/),
+[wildcard PDH results](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhgetformattedcounterarrayw).
+
+PDH runs on one worker at 1Hz, with exact-PID wildcard queries, bounded/aligned
+result buffers and a single pending snapshot. It blocks without sampling while
+the app is hidden/minimized; resuming primes new CPU/GPU intervals. No system
+timer, process-priority, driver, external service or additional crate is installed.
+Unavailable GPU samples remain null/`—`; an actual zero stays zero. The on-demand
+JSON includes the numeric resource snapshot and sampling-active state. OBS is a
+separate process and is explicitly excluded from Mirror's figures. These metrics
+are observations, not a claim that instrumentation or preview has no cost.
+
+Verification: final GNU Release build completed in 22.32s; executable size
+1,342,976 bytes, SHA-256
+`A0B2EDE9935675C0F7FDEC345CEEE687E240A81B15118B079E004CB6077B954A`.
+The focused CPU-normalization/missing-GPU unit test passed. Final app-owned UI
+smoke passed on both PCs, including actual compact/wide window rectangles,
+preview bounds, scrolling, selectors and tray lifecycle. Both installations now
+run the matching 0.5.12 executable. Laptop preview is alive with OBS configured
+at 1920x1080/60; main video presents frames and LAN audio receives packets without
+a reported worker failure. The laptop's saved return destination was corrected
+to the gaming PC's current address; gains and startup preferences were retained.
+
+Local CPU/RAM samples are numeric on both PCs. Main process GPU/memory counters
+are numeric; laptop Windows GPU providers exist but return no samples for the
+Mirror PID, shown as null/dashes. Hidden-startup sampling was checked during this
+update before the final fullscreen removal; sampler code was unchanged afterward.
+No new listening acceptance, game frame-time comparison, cross-GPU trial or soak
+test was run. OBS usage is not included in these process counters.
+
 ## Version 0.5.11 — prevent USB-speaker selection as capture HDMI, 2026-12-06
 
 The error screenshot had USB speakers selected for both HDMI destination and

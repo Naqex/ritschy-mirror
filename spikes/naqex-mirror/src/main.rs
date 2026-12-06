@@ -13,6 +13,7 @@ mod supervisor;
 mod timing;
 mod transport;
 mod ui;
+mod usage;
 mod video;
 
 fn main() {
