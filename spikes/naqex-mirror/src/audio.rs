@@ -24,6 +24,7 @@ pub struct AudioDevice {
     pub id: String,
     pub name: String,
     pub is_default: bool,
+    pub is_display_audio: bool,
 }
 
 #[derive(Clone)]
@@ -318,6 +319,10 @@ pub fn list_devices() -> Result<Vec<AudioDevice>, String> {
             .to_string();
         output.push(AudioDevice {
             is_default: default.as_ref() == Some(&id),
+            is_display_audio: unsafe { props.GetValue(&PKEY_AudioEndpoint_FormFactor) }
+                .ok()
+                .and_then(|value| u32::try_from(&value).ok())
+                == Some(DigitalAudioDisplayDevice.0 as u32),
             id,
             name,
         });

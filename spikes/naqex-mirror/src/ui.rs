@@ -246,6 +246,7 @@ struct State {
     windows: Vec<(u32, String, String)>,
     window_values: Vec<String>,
     devices: Vec<audio::AudioDevice>,
+    hdmi_rows: Vec<usize>,
     apps: Vec<(u32, String)>,
     video: Option<Job>,
     bridge: Option<Job>,
@@ -1819,15 +1820,7 @@ impl State {
                 )
             })
             .collect();
-        choices(
-            self.hwnd,
-            HDMI,
-            "Chọn đầu ra HDMI",
-            &labels,
-            self.devices
-                .iter()
-                .position(|v| v.id == self.config.hdmi_device),
-        );
+        self.hdmi_choices();
         choices(
             self.hwnd,
             LISTEN,
@@ -1897,6 +1890,39 @@ impl State {
         self.source_windows();
         self.layout();
         Ok(())
+    }
+    fn hdmi_choices(&mut self) {
+        self.hdmi_rows = self
+            .devices
+            .iter()
+            .enumerate()
+            .filter_map(|(i, device)| device.is_display_audio.then_some(i))
+            .collect();
+        let labels: Vec<_> = self
+            .hdmi_rows
+            .iter()
+            .map(|i| {
+                let device = &self.devices[*i];
+                format!(
+                    "{}{}",
+                    device.name,
+                    if device.is_default {
+                        " · Mặc định"
+                    } else {
+                        ""
+                    }
+                )
+            })
+            .collect();
+        choices(
+            self.hwnd,
+            HDMI,
+            "Chọn đầu ra capture HDMI / DisplayPort",
+            &labels,
+            self.hdmi_rows
+                .iter()
+                .position(|i| self.devices[*i].id == self.config.hdmi_device),
+        );
     }
     fn obs_source_choices(&mut self) {
         if !self.config.obs_source.is_empty() && !self.obs_sources.contains(&self.config.obs_source)
@@ -2042,7 +2068,10 @@ impl State {
         {
             self.config.output_resolution = resolution.clone();
         }
-        if let Some(device) = picked(self.hwnd, HDMI).and_then(|i| self.devices.get(i)) {
+        if let Some(device) = picked(self.hwnd, HDMI)
+            .and_then(|row| self.hdmi_rows.get(row))
+            .and_then(|i| self.devices.get(*i))
+        {
             self.config.hdmi_device = device.id.clone();
         }
         if let Some(device) = picked(self.hwnd, LISTEN).and_then(|i| self.devices.get(i)) {
@@ -3205,6 +3234,7 @@ impl State {
                 self.autosave_smoke()?;
                 self.app_picker_smoke()?;
                 self.source_recovery_smoke()?;
+                self.hdmi_picker_smoke()?;
                 let old = self.config.clone();
                 let fps = index(self.hwnd, FPS).unwrap_or(1);
                 select(self.hwnd, FPS, 2);
@@ -3316,6 +3346,49 @@ impl State {
         self.smoke_step += 1;
         Ok(())
     }
+    fn hdmi_picker_smoke(&mut self) -> Result<(), String> {
+        let config = self.config.clone();
+        let devices = std::mem::replace(
+            &mut self.devices,
+            vec![
+                audio::AudioDevice {
+                    id: "usb".into(),
+                    name: "USB speakers".into(),
+                    is_default: true,
+                    is_display_audio: false,
+                },
+                audio::AudioDevice {
+                    id: "capture".into(),
+                    name: "Capture HDMI".into(),
+                    is_default: false,
+                    is_display_audio: true,
+                },
+            ],
+        );
+        let result: Result<(), String> = (|| {
+            self.config.hdmi_device = "capture".into();
+            self.hdmi_choices();
+            if self.hdmi_rows != [1] || picked(self.hwnd, HDMI) != Some(0) {
+                return Err("Danh sách HDMI chưa loại loa USB hoặc sai lựa chọn.".into());
+            }
+            self.read()?;
+            if self.config.hdmi_device != "capture" {
+                return Err("Lưu lựa chọn HDMI đã ánh xạ nhầm sang loa USB.".into());
+            }
+            self.config.hdmi_device = "usb".into();
+            self.hdmi_choices();
+            if picked(self.hwnd, HDMI).is_some() {
+                return Err("Cấu hình loa USB bị tự chọn lại làm HDMI.".into());
+            }
+            Ok(())
+        })();
+        self.config = config;
+        self.devices = devices;
+        self.hdmi_choices();
+        result?;
+        println!("UI HDMI: USB speakers excluded; filtered selection maps and saves the capture endpoint; invalid saved output is not guessed.");
+        Ok(())
+    }
     fn source_recovery_smoke(&mut self) -> Result<(), String> {
         let original = self.config.clone();
         let devices = std::mem::take(&mut self.devices);
@@ -3336,6 +3409,7 @@ impl State {
                 id: self.config.listening_device.clone(),
                 name: "Test speakers".into(),
                 is_default: true,
+                is_display_audio: false,
             });
             if self.waiting_sources() != ["đầu ra HDMI"] {
                 return Err("Đầu ra đã có vẫn bị báo thiếu.".into());
@@ -3826,6 +3900,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                     "ui": {"page":state.page.title(), "audio":text(state.hwnd, AUDIO_STATS),
                         "video":text(state.hwnd, VIDEO_DETAILS), "capture":text(state.hwnd, OBS_DETAILS),
                         "status":text(state.hwnd, STATUS), "has_error":state.error.is_some(),
+                        "hdmi_output":text(state.hwnd, HDMI), "listening_output":text(state.hwnd, LISTEN),
                         "preview_alive":state.preview.as_ref().is_some_and(obs::EmbeddedPreview::is_alive)},
                     "video":state.video.as_ref().map(|job| {
                         use std::sync::atomic::Ordering::Relaxed;
@@ -4054,6 +4129,7 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         windows: Vec::new(),
         window_values: Vec::new(),
         devices: Vec::new(),
+        hdmi_rows: Vec::new(),
         apps: Vec::new(),
         video: None,
         bridge: None,

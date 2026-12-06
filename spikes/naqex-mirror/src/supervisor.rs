@@ -130,9 +130,18 @@ impl Job {
         if config.role != Role::Gaming {
             return Err("Chuyển sang vai trò PC chính để gửi tiếng HDMI.".into());
         }
+        if !config.hdmi_device.is_empty() && config.hdmi_device == config.listening_device {
+            return Err("Đầu ra HDMI và loa nghe đang chọn cùng thiết bị. Chọn đầu ra capture card ở mục Đầu ra HDMI; giữ loa USB ở mục Loa / tai nghe.".into());
+        }
         let devices = audio::list_devices()?;
-        if !devices.iter().any(|device| device.id == config.hdmi_device) {
-            return Err("Chọn đầu ra HDMI đang kết nối.".into());
+        if !devices
+            .iter()
+            .any(|device| device.id == config.hdmi_device && device.is_display_audio)
+        {
+            return Err(
+                "Chọn đầu ra HDMI / DisplayPort của capture card đang kết nối; không chọn loa USB."
+                    .into(),
+            );
         }
         if devices
             .iter()
@@ -146,9 +155,6 @@ impl Job {
                 .any(|device| device.id == config.listening_device)
         {
             return Err("Chọn loa nghe trực tiếp đang kết nối trước khi gửi tiếng HDMI.".into());
-        }
-        if config.hdmi_device == config.listening_device {
-            return Err("Đầu ra HDMI và loa nghe phải khác nhau.".into());
         }
         let (mut job, tx) = Self::new(config.game_gain);
         let (pcm_tx, pcm_rx) = mpsc::sync_channel(24);
@@ -380,6 +386,17 @@ impl Drop for Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bridge_reports_same_output_before_default_device_warning() {
+        let config = Config {
+            hdmi_device: "usb-speakers".into(),
+            listening_device: "usb-speakers".into(),
+            ..Default::default()
+        };
+        let error = Job::bridge(&config).err().expect("same outputs must fail");
+        assert!(error.contains("cùng thiết bị"));
+        assert!(!error.contains("HDMI đang là đầu ra mặc định"));
+    }
     #[test]
     fn hardening_causal_error_survives_sibling_stop_race() {
         let (mut job, tx) = Job::new(1.0);

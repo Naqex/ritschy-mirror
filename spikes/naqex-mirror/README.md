@@ -37,6 +37,9 @@ limiter; sender stalls discard the corresponding old PCM instead of replaying it
 Version 0.5.10 fixes the HDMI FPS label alignment and identifies missing startup
 devices individually. A running receiver without its sender shows that it is
 waiting for the secondary PC.
+Version 0.5.11 restricts the HDMI audio picker to Windows HDMI/DisplayPort
+endpoints, preserves the filtered endpoint identity on save, and reports duplicate
+HDMI/listening selections before the default-output warning.
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
 but a saved 0.5.0 config should not be reopened using an older executable. Keep

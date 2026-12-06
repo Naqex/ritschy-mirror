@@ -6,7 +6,12 @@ capture card and Dell now use separate outputs; the old passthrough constraint
 no longer applies. Current main selection is HDR display3 → SDR HD TO USB
 display2. Laptop was off during this repair. No Computer Use.
 
-The current native source version is 0.5.10. The HDMI FPS label remains aligned
+The current native source version is 0.5.11. The HDMI audio selector now includes
+only endpoints Windows classifies as display audio, so USB speakers cannot be
+selected as the capture HDMI destination. The local repair reselected the current
+HD TO USB endpoint and retained USB listening, gain and startup preferences.
+
+The 0.5.10 update keeps the HDMI FPS label aligned
 with its selector, startup status names missing devices, and an idle LAN receiver
 shows that it is waiting for the secondary PC. The local PC-upgrade repair
 reselected capture HDMI audio, restored USB default playback, and replaced a
@@ -24,7 +29,7 @@ Audio transport/mixing now uses scoped MMCSS and the sender's high-resolution
 5ms clock. The final short receiver window had zero drops, concealment,
 rebuffering and playback underruns; this is not multi-hour acceptance. The same
 0.5.9 executable was deployed on both PCs with saved preferences retained;
-0.5.10 is currently deployed on main only while the laptop is off.
+0.5.11 is currently deployed on main only; the laptop was last confirmed off.
 
 The 0.5.8 update puts capture presets above preview,
 explicit input/HDMI resolution and OBS-configured resolution/FPS are shown,

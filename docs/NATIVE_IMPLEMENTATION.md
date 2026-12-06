@@ -1,5 +1,40 @@
 # Native prototype implementation and verification
 
+## Version 0.5.11 — prevent USB-speaker selection as capture HDMI, 2026-12-06
+
+The error screenshot had USB speakers selected for both HDMI destination and
+direct listening. The saved local config confirmed the identical endpoint IDs.
+The old guard checked whether the selected HDMI endpoint was the default before
+checking whether it equaled the listening endpoint, giving a misleading message
+to change the default even though USB speakers were already the default.
+
+The bridge now reports identical endpoints first, then requires a Windows display
+audio endpoint. Device inventory reads `PKEY_AudioEndpoint_FormFactor` and marks
+`DigitalAudioDisplayDevice` (HDMI/DisplayPort). The HDMI picker filters by that
+metadata, with a separate row-to-device-index mapping when reading the selected
+value. Listening output keeps its full list. A missing/unknown display-audio
+classification is not guessed from a friendly name or replaced with USB speakers.
+This is a hardware HDMI bridge constraint; no codec, routing engine or gain was
+changed. On-demand status now reports the two visible output labels.
+
+The local repair backed up the config, stopped the app through its own quit
+command, selected the unique active HD TO USB endpoint and restarted the app.
+USB listening and the owner's160%HDMI/50%return gain were retained. The capture
+endpoint ID had changed since the previous repair; no private IDs were committed.
+Before the UI update, the repaired running bridge reported5113919captured and
+5114400rendered frames without worker/UI failure; this verifies the main-PC
+pipeline, not audible reception on the secondary PC.
+
+Focused regression `bridge_reports_same_output_before_default_device_warning`
+passed. Native UI smoke passed, including USB exclusion, filtered-row save mapping,
+no guessed replacement for an invalid saved HDMI ID and the existing lifecycle
+checks. Final Release build34.39s, executable1298944bytes, SHA256
+`E58C2C801864254C24513B47ECF67F4DC21773646CF981603C2641B0756CAEB2`.
+Deployed0.5.11 reported visible HDMI label `HD TO USB (2- NVIDIA High Definition
+Audio)`, default USB listening, gain1.6/0.5,798719captured/798720rendered frames
+and no UI/worker error. Main video remained active at1920x1080. Receiver-side
+audio was not listened to in this pass. No unchanged full suite or benchmark.
+
 ## Version 0.5.10 — PC-upgrade selections and video controls, 2026-12-06
 
 The screenshot showed a displaced HDMI FPS label and a generic saved-source wait
