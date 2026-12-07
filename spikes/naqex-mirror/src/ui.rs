@@ -131,6 +131,67 @@ const LAYOUT_MESSAGE: u32 = WM_APP + 12;
 const AUDIO_STATS_MESSAGE: u32 = WM_APP + 13;
 const TBM_GETPOS: u32 = WM_USER;
 
+struct AppIcons {
+    large: HICON,
+    small: HICON,
+}
+impl AppIcons {
+    fn load(dpi: u32) -> Result<Self, String> {
+        let instance = unsafe { GetModuleHandleW(None) }.map_err(|e| e.to_string())?;
+        let mut icons = Self {
+            large: HICON::default(),
+            small: HICON::default(),
+        };
+        for (icon, width, height) in [
+            (&mut icons.large, SM_CXICON, SM_CYICON),
+            (&mut icons.small, SM_CXSMICON, SM_CYSMICON),
+        ] {
+            *icon = HICON(
+                unsafe {
+                    LoadImageW(
+                        HINSTANCE(instance.0),
+                        PCWSTR(101usize as *const u16),
+                        IMAGE_ICON,
+                        GetSystemMetricsForDpi(width, dpi),
+                        GetSystemMetricsForDpi(height, dpi),
+                        IMAGE_FLAGS(0),
+                    )
+                }
+                .map_err(|e| format!("Không tải được icon ứng dụng: {e}"))?
+                .0,
+            );
+        }
+        Ok(icons)
+    }
+    fn apply(&self, hwnd: HWND) {
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_SETICON,
+                WPARAM(ICON_BIG as usize),
+                LPARAM(self.large.0 as isize),
+            );
+            SendMessageW(
+                hwnd,
+                WM_SETICON,
+                WPARAM(ICON_SMALL as usize),
+                LPARAM(self.small.0 as isize),
+            );
+        }
+    }
+}
+impl Drop for AppIcons {
+    fn drop(&mut self) {
+        for icon in [self.large, self.small] {
+            if !icon.0.is_null() {
+                unsafe {
+                    let _ = DestroyIcon(icon);
+                }
+            }
+        }
+    }
+}
+
 struct ThemeContext {
     handle: HANDLE,
     cookie: usize,
@@ -280,6 +341,7 @@ struct State {
     closing: bool,
     tray: NOTIFYICONDATAW,
     tray_added: bool,
+    icons: AppIcons,
     show_event: HANDLE,
     smoke: bool,
     smoke_step: usize,
@@ -4507,6 +4569,17 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 if let Some(state) = s.borrow_mut().as_mut() {
                     state.dpi = (wp.0 & 0xffff) as u32;
                     state.make_fonts();
+                    match AppIcons::load(state.dpi) {
+                        Ok(icons) => {
+                            icons.apply(hwnd);
+                            state.tray.hIcon = icons.small;
+                            if state.tray_added {
+                                let _ = Shell_NotifyIconW(NIM_MODIFY, &state.tray);
+                            }
+                            state.icons = icons;
+                        }
+                        Err(error) => state.error = Some(error),
+                    }
                 }
             });
             let rect = *(lp.0 as *const RECT);
@@ -4708,6 +4781,8 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         config.start_with_windows = startup::command()?.is_some();
     }
     let instance = unsafe { GetModuleHandleW(None) }.map_err(|e| e.to_string())?;
+    let class_icon = unsafe { LoadIconW(HINSTANCE(instance.0), PCWSTR(101usize as *const u16)) }
+        .map_err(|e| format!("Không tải được icon ứng dụng: {e}"))?;
     for (name, callback) in [
         (
             w!("NaqexMirrorSettings"),
@@ -4723,6 +4798,7 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
             hInstance: HINSTANCE(instance.0),
             lpszClassName: name,
             hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.map_err(|e| e.to_string())?,
+            hIcon: class_icon,
             hbrBackground: HBRUSH(unsafe { GetStockObject(WHITE_BRUSH) }.0),
             ..Default::default()
         };
@@ -4777,13 +4853,15 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         )
     }
     .map_err(|e| e.to_string())?;
+    let icons = AppIcons::load(unsafe { GetDpiForWindow(hwnd) }.max(96))?;
+    icons.apply(hwnd);
     let mut tray = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
         uID: 1,
         uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
         uCallbackMessage: TRAY_MESSAGE,
-        hIcon: unsafe { LoadIconW(None, IDI_APPLICATION) }.map_err(|e| e.to_string())?,
+        hIcon: icons.small,
         ..Default::default()
     };
     let tip = wide("Naqex Mirror");
@@ -4824,6 +4902,7 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         closing: false,
         tray,
         tray_added,
+        icons,
         show_event,
         smoke,
         smoke_step: 0,

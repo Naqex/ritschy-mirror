@@ -4,10 +4,16 @@ Updated: 2026-12-07. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN. After the PC upgrade,
 capture card and Dell now use separate outputs; the old passthrough constraint
 no longer applies. Current main selection is HDR display3 → SDR HD TO USB
-display2. Gaming PC now runs 0.5.14; streaming PC was last deployed with 0.5.12.
+display2. Gaming PC now runs 0.5.15; streaming PC was last deployed with 0.5.12.
 No Computer Use.
 
-The current native source version is 0.5.14. Local monitor profiles are available
+The current native source version is 0.5.15. The executable embeds the upstream
+multi-size icon and product/version metadata; window/taskbar/tray icons share that
+artwork at the current DPI. Desktop/Start Menu shortcuts reference the app icon,
+and the portable kit includes ICO/PNG artwork. Deployment and resource checks
+ran in background with the app kept hidden.
+
+The 0.5.14 local monitor profiles are available
 in Màn hình and the tray menu: save a Windows arrangement, apply it, then keep or
 revert within 20 seconds. Stable monitor identities and a temporary independent
 rollback process protect the switch. The initial presets are the current full

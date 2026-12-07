@@ -1,6 +1,6 @@
 [package]
 name = "naqex-mirror"
-version = "0.5.14"
+version = "0.5.15"
 edition = "2021"
 license = "MIT"
 description = "Naqex Mirror native Windows capture and audio bridge prototype"

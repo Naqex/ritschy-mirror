@@ -59,6 +59,10 @@ remember monitor identities, position, primary display, orientation, resolution
 and refresh timing; they do not save DPI, HDR settings or application-window
 positions. Only Extend layouts are supported. Taskbar · Windhawk opens the
 separately installed optional native taskbar/tray extension on the local machine.
+Version 0.5.15 embeds the upstream multi-size application icon and Windows file
+version metadata. The same icon appears on the window, taskbar and tray; the kit
+also includes assets/app.ico and assets/icon.png. Building requires Windows SDK
+rc.exe; GNU builds also use .NET Framework cvtres.exe (RC/CVTRES can override paths).
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
 but a saved 0.5.0 config should not be reopened using an older executable. Keep

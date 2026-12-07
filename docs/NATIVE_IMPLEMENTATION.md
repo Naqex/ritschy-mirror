@@ -1,5 +1,30 @@
 # Native prototype implementation and verification
 
+## Version 0.5.15 — executable, window and tray identity, 2026-12-07
+
+The Rust executable now embeds the existing upstream `assets/app.ico` rather than
+using Windows' generic application icon. The icon group contains 16, 32, 48, 64,
+128 and 256px images. Native window/taskbar icons and the tray use the same artwork,
+with owned large/small handles sized for the window's DPI. On a DPI change the
+window/tray references are replaced before old handles are destroyed. This adds
+no timer, worker, network request or work to the capture/audio frame paths.
+
+A standard Windows resource build step adds ProductName, FileDescription and
+Cargo-derived file/product version metadata, retaining RitschyRigz and MIT credit.
+It uses Windows SDK `rc.exe`; GNU linking additionally converts the resource with
+the installed .NET Framework `cvtres.exe`. `RC`/`CVTRES` overrides are supported;
+no Rust crate or runtime dependency was added. The portable kit includes the
+original ICO and PNG under assets/. Existing upstream assets are unchanged.
+
+Verification: GNU Release build passed in 35.86s. Windows resource inspection
+confirmed all six embedded icon sizes and product version 0.5.15; the running
+hidden window exposes 20px/40px icons at its current DPI. The app reports no UI or
+audio-worker error, and saved monitor profiles remain intact. The gaming PC was
+updated in background; its desktop shortcut now references the executable icon,
+and a current-user Start Menu shortcut was added. Shell change notifications
+target only these files; Explorer was not restarted and the global icon cache was
+not cleared. No visible UI smoke, graphics benchmark or laptop update was run.
+
 ## Version 0.5.14 — display profiles and native taskbar tray integration, 2026-12-07
 
 The new Màn hình page stores up to eight named local monitor profiles in the

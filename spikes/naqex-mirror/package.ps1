@@ -16,6 +16,10 @@ try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination (Join-Path $destination $file)
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\..\LICENSE') -Destination (Join-Path $destination 'LICENSE')
+    $branding = Join-Path $destination 'assets'
+    New-Item -ItemType Directory -Path $branding -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\..\assets\app.ico') -Destination (Join-Path $branding 'app.ico')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\..\docs\icon.png') -Destination (Join-Path $branding 'icon.png')
     $readme = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'README.md')).Replace('../../docs/', 'docs/')
     [IO.File]::WriteAllText((Join-Path $destination 'README.md'), $readme, [Text.UTF8Encoding]::new($false))
     $kitDocs = Join-Path $destination 'docs'
