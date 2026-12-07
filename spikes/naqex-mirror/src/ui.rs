@@ -268,6 +268,7 @@ struct State {
     app_rows: Vec<usize>,
     obs_sources: Vec<String>,
     pending_save: Option<Instant>,
+    display_refresh_due: Option<Instant>,
     last_saved: Vec<u8>,
     startup_synced: bool,
     restore_attempted: [bool; 3],
@@ -1815,6 +1816,45 @@ impl State {
         self.devices = audio::list_devices()?;
         self.windows = application_windows();
         self.restore_source();
+        self.display_choices();
+        self.refresh_audio_apps()?;
+        self.output_resolution_choices();
+        self.obs_info_dirty = true;
+        self.obs_sources = obs::sources();
+        self.obs_source_choices();
+        self.source_windows();
+        self.layout();
+        Ok(())
+    }
+    fn refresh_displays(&mut self) -> Result<(), String> {
+        let displays = video::list_displays()?;
+        if displays == self.displays {
+            return Ok(());
+        }
+        // Retain pending selections using the old row mapping before replacing it.
+        if self.config.capture_mode == CaptureMode::Display {
+            if let Some(display) = picked(self.hwnd, DISPLAY).and_then(|i| self.displays.get(i)) {
+                self.config.source_monitor_id = display.stable_id.clone();
+                self.config.source_display = display.name.clone();
+            }
+        }
+        if let Some(display) = picked(self.hwnd, TARGET).and_then(|i| self.displays.get(i)) {
+            self.config.target_monitor_id = display.stable_id.clone();
+            self.config.target_display = display.name.clone();
+        }
+        if let Some(resolution) =
+            index(self.hwnd, OUTPUT_RESOLUTION).and_then(|i| self.output_resolutions.get(i))
+        {
+            self.config.output_resolution = resolution.clone();
+        }
+        self.displays = displays;
+        self.restore_source();
+        self.display_choices();
+        self.output_resolution_choices();
+        self.layout();
+        Ok(())
+    }
+    fn display_choices(&self) {
         let labels: Vec<_> = self
             .displays
             .iter()
@@ -1859,6 +1899,8 @@ impl State {
                 self.displays.iter().position(|d| d.stable_id == *selected),
             );
         }
+    }
+    fn refresh_audio_apps(&mut self) -> Result<(), String> {
         let labels: Vec<_> = self
             .devices
             .iter()
@@ -1937,12 +1979,6 @@ impl State {
             self.app_images.push(image);
         }
         self.filter_apps();
-        self.output_resolution_choices();
-        self.obs_info_dirty = true;
-        self.obs_sources = obs::sources();
-        self.obs_source_choices();
-        self.source_windows();
-        self.layout();
         Ok(())
     }
     fn hdmi_choices(&mut self) {
@@ -2264,6 +2300,10 @@ impl State {
     fn command(&mut self, id: usize, notification: u32) -> Result<(), String> {
         if self.closing {
             return Ok(());
+        }
+        if matches!(id, DISPLAY | TARGET | EDGE_BELOW | EDGE_RIGHT) && notification == CBN_DROPDOWN
+        {
+            return self.refresh_displays();
         }
         if (TAB_FIRST..TAB_FIRST + 4).contains(&id) && notification == BN_CLICKED {
             self.set_page(Page::ALL[id - TAB_FIRST]);
@@ -3121,6 +3161,27 @@ impl State {
     }
     fn tick(&mut self) {
         let previous_error = self.error.is_some();
+        if !self.closing
+            && self
+                .display_refresh_due
+                .is_some_and(|due| Instant::now() >= due)
+            && ![DISPLAY, TARGET, EDGE_BELOW, EDGE_RIGHT]
+                .iter()
+                .any(|id| unsafe {
+                    SendMessageW(
+                        control(self.hwnd, *id),
+                        CB_GETDROPPEDSTATE,
+                        WPARAM(0),
+                        LPARAM(0),
+                    )
+                    .0 != 0
+                })
+        {
+            self.display_refresh_due = None;
+            if let Err(error) = self.refresh_displays() {
+                self.error = Some(error);
+            }
+        }
         if !self.smoke {
             let active =
                 unsafe { IsWindowVisible(self.hwnd).as_bool() && !IsIconic(self.hwnd).as_bool() }
@@ -3311,6 +3372,7 @@ impl State {
                 self.autosave_smoke()?;
                 self.app_picker_smoke()?;
                 self.source_recovery_smoke()?;
+                self.display_refresh_smoke()?;
                 self.hdmi_picker_smoke()?;
                 let old = self.config.clone();
                 let fps = index(self.hwnd, FPS).unwrap_or(1);
@@ -3506,6 +3568,57 @@ impl State {
         self.hdmi_choices();
         result?;
         println!("UI HDMI: USB speakers excluded; filtered selection maps and saves the capture endpoint; invalid saved output is not guessed.");
+        Ok(())
+    }
+    fn display_refresh_smoke(&mut self) -> Result<(), String> {
+        let config = self.config.clone();
+        let displays = self.displays.clone();
+        let result: Result<(), String> = (|| {
+            let Some(source) = displays.iter().find(|d| !d.stable_id.is_empty()) else {
+                return Err("Không có màn hình để kiểm tra cập nhật danh sách.".into());
+            };
+            self.config.capture_mode = CaptureMode::Display;
+            self.config.source_monitor_id = source.stable_id.clone();
+            let target = displays.iter().find(|d| d.stable_id != source.stable_id);
+            if let Some(target) = target {
+                self.config.target_monitor_id = target.stable_id.clone();
+            }
+            // Model a screen arriving after startup, without changing Windows topology.
+            self.displays.retain(|d| d.stable_id != source.stable_id);
+            self.restore_source();
+            self.display_choices();
+            if !self.config.source_display.is_empty() {
+                return Err("Màn hình nguồn vắng mặt vẫn bị nhận nhầm.".into());
+            }
+            self.command(DISPLAY, CBN_DROPDOWN)?;
+            let selected = picked(self.hwnd, DISPLAY).and_then(|i| self.displays.get(i));
+            if selected.map(|d| &d.stable_id) != Some(&source.stable_id)
+                || self.displays != video::list_displays()?
+            {
+                return Err("Mở danh sách chưa khôi phục màn hình xuất hiện muộn.".into());
+            }
+            if let Some(target) = target {
+                if picked(self.hwnd, TARGET)
+                    .and_then(|i| self.displays.get(i))
+                    .map(|d| &d.stable_id)
+                    != Some(&target.stable_id)
+                {
+                    return Err("Cập nhật màn hình đã đổi đầu ra đang chọn.".into());
+                }
+            }
+            let selection = index(self.hwnd, DISPLAY);
+            self.command(DISPLAY, CBN_DROPDOWN)?;
+            if index(self.hwnd, DISPLAY) != selection {
+                return Err("Mở lại danh sách làm đổi màn hình nguồn.".into());
+            }
+            Ok(())
+        })();
+        self.config = config;
+        self.displays = displays;
+        self.display_choices();
+        self.output_resolution_choices();
+        result?;
+        println!("UI displays: dropdown refresh recovers late screens, preserving stable source/target selections.");
         Ok(())
     }
     fn source_recovery_smoke(&mut self) -> Result<(), String> {
@@ -3875,7 +3988,11 @@ unsafe fn tray_menu(hwnd: HWND) -> usize {
     selected
 }
 fn command(id: usize, notification: u32) {
-    if notification != BN_CLICKED && notification != CBN_SELCHANGE && notification != EN_CHANGE {
+    if notification != BN_CLICKED
+        && notification != CBN_SELCHANGE
+        && notification != EN_CHANGE
+        && notification != CBN_DROPDOWN
+    {
         return;
     }
     // Modal dialogs pump messages. Clone their data, then release STATE before opening one.
@@ -3913,6 +4030,19 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         return result;
     }
     match message {
+        WM_DISPLAYCHANGE => {
+            STATE.with(|s| {
+                if let Ok(mut slot) = s.try_borrow_mut() {
+                    if let Some(state) = slot.as_mut() {
+                        state.display_refresh_due =
+                            Some(Instant::now() + Duration::from_millis(750));
+                    }
+                } else {
+                    let _ = PostMessageW(hwnd, message, wp, lp);
+                }
+            });
+            LRESULT(0)
+        }
         WM_COMMAND => {
             command(wp.0 & 0xffff, ((wp.0 >> 16) & 0xffff) as u32);
             LRESULT(0)
@@ -4019,6 +4149,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                     "version": env!("CARGO_PKG_VERSION"), "pid":std::process::id(),
                     "role":state.config.role, "jitter_ms":state.config.jitter_ms,
                     "output_resolution":state.config.output_resolution, "output_options":state.output_resolutions,
+                    "displays":state.displays.iter().map(|d| serde_json::json!({
+                        "name":d.name, "label":d.label, "width":d.width, "height":d.height, "hdr":d.hdr
+                    })).collect::<Vec<_>>(),
                     "ui": {"page":state.page.title(), "audio":text(state.hwnd, AUDIO_STATS),
                         "video":text(state.hwnd, VIDEO_DETAILS), "capture":text(state.hwnd, OBS_DETAILS),
                         "status":text(state.hwnd, STATUS), "has_error":state.error.is_some(),
@@ -4276,6 +4409,7 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         app_rows: Vec::new(),
         obs_sources: Vec::new(),
         pending_save: None,
+        display_refresh_due: None,
         last_saved: Vec::new(),
         startup_synced: false,
         restore_attempted: [false; 3],

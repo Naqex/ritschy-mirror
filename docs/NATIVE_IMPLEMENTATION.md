@@ -1,5 +1,30 @@
 # Native prototype implementation and verification
 
+## Version 0.5.13 — refresh stale display selectors, 2026-12-07
+
+Reproduced on the gaming PC: the live UI listed four outputs, omitting the HDR
+display 3 and retaining stale Dell dimensions, while a fresh DXGI inventory and
+Windows monitor inventory both reported five active screens. The existing Refresh
+action immediately restored display 3 and current dimensions. The UI cached its
+startup inventory without handling subsequent Windows display changes.
+
+Display selectors now re-enumerate just the displays before their dropdown opens.
+WM_DISPLAYCHANGE also schedules a coalesced refresh after 750ms, deferred while a
+display dropdown is open. An unchanged inventory does not rebuild the controls.
+Pending source/target selections are captured against the old rows and restored
+by stable monitor identity before rendering the new rows. This does not change
+Windows display configuration, restart workers, poll the inventory continuously
+or refresh audio/application catalogs. On-demand status now includes the cached
+display names, labels, dimensions and HDR flags, without private monitor IDs.
+
+GNU Release build passed. The app-owned UI smoke passed, including a focused
+regression that removes a real display from the cached inventory, opens the
+source dropdown and verifies recovery of its saved identity, retention of the
+target and an unchanged selection on reopening. Version 0.5.13 was deployed to the
+gaming PC; its running status lists all five displays, including HDR display 3,
+with no UI error. No physical disconnect/reconnect or laptop deployment was run
+for this fix; laptop remains on the previously deployed version.
+
 ## Version 0.5.12 — responsive embedded preview and process usage, 2026-12-06
 
 The secondary video page now lays out source, resolution/FPS and buffering in

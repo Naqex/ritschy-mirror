@@ -46,6 +46,9 @@ streaming. Each machine's fixed footer shows its own Mirror process CPU, RAM,
 GPU, dedicated GPU memory and shared GPU memory. Sampling
 runs once per second while visible; OBS resource use is separate. Missing GPU
 data is shown as a dash, not zero. Settings adds private committed memory detail.
+Version 0.5.13 refreshes display selectors on Windows display changes and before
+opening their dropdowns, retaining stable source/target identities when screens
+arrive after startup. It does not continuously poll or change Windows topology.
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
 but a saved 0.5.0 config should not be reopened using an older executable. Keep

@@ -1,12 +1,18 @@
 # Project status — Naqex Mirror
 
-Updated: 2026-12-06. Owner approved executing the Rust/D3D11/WASAPI dual-PC
+Updated: 2026-12-07. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN. After the PC upgrade,
 capture card and Dell now use separate outputs; the old passthrough constraint
 no longer applies. Current main selection is HDR display3 → SDR HD TO USB
-display2. Both PCs now run the 0.5.12 update. No Computer Use.
+display2. Gaming PC now runs 0.5.13; streaming PC was last deployed with 0.5.12.
+No Computer Use.
 
-The current native source version is 0.5.12. Roles are displayed as Máy gaming
+The current native source version is 0.5.13. Stale startup display lists now
+refresh on Windows display changes and when opening a display selector, retaining
+stable source/target identities. The missing HDR display 3 was reproduced as a
+cached-list issue and is now present in the running gaming-PC UI inventory.
+
+The 0.5.12 roles are displayed as Máy gaming
 and Máy streaming, retaining the existing serialized role values. The streaming
 video page fits compact/wide controls above the embedded image. Fullscreen is
 excluded at the owner's request. Each machine's fixed footer reports its own
