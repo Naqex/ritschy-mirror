@@ -49,6 +49,16 @@ data is shown as a dash, not zero. Settings adds private committed memory detail
 Version 0.5.13 refreshes display selectors on Windows display changes and before
 opening their dropdowns, retaining stable source/target identities when screens
 arrive after startup. It does not continuously poll or change Windows topology.
+Version 0.5.14 adds local monitor profiles on the Màn hình page and tray menu.
+Automation can launch with `--background` to stay in the tray without changing
+the saved startup preferences or activating an already running settings window.
+Use Cấu hình Windows to arrange/enable/disable displays, enter a profile name and
+choose Lưu hiện tại. Áp dụng previews a saved layout; Giữ bố cục saves it in Windows,
+or Hoàn tác/20 seconds without confirmation restores the previous layout. Profiles
+remember monitor identities, position, primary display, orientation, resolution
+and refresh timing; they do not save DPI, HDR settings or application-window
+positions. Only Extend layouts are supported. Taskbar · Windhawk opens the
+separately installed optional native taskbar/tray extension on the local machine.
 Audio keeps direct UDP protocol v2 from 0.2.0; earlier encrypted audio remains
 unsupported. New preference fields are compatible with old configuration files,
 but a saved 0.5.0 config should not be reopened using an older executable. Keep

@@ -4,10 +4,20 @@ Updated: 2026-12-07. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN. After the PC upgrade,
 capture card and Dell now use separate outputs; the old passthrough constraint
 no longer applies. Current main selection is HDR display3 → SDR HD TO USB
-display2. Gaming PC now runs 0.5.13; streaming PC was last deployed with 0.5.12.
+display2. Gaming PC now runs 0.5.14; streaming PC was last deployed with 0.5.12.
 No Computer Use.
 
-The current native source version is 0.5.13. Stale startup display lists now
+The current native source version is 0.5.14. Local monitor profiles are available
+in Màn hình and the tray menu: save a Windows arrangement, apply it, then keep or
+revert within 20 seconds. Stable monitor identities and a temporary independent
+rollback process protect the switch. The initial presets are the current full
+layout and primary-display-only; only same-layout keep/revert transactions were
+exercised. Windhawk portable and Taskbar multi-tray now supply native tray/control
+center controls on secondary gaming-PC taskbars. The owner confirmed they appear
+and work. Logging is off; a current-user Startup entry is present. See the native
+implementation evidence for scope and verification limits.
+
+The 0.5.13 stale startup display lists now
 refresh on Windows display changes and when opening a display selector, retaining
 stable source/target identities. The missing HDR display 3 was reproduced as a
 cached-list issue and is now present in the running gaming-PC UI inventory.

@@ -1,7 +1,7 @@
 use crate::{
     audio,
     config::{self, AudioSource, CaptureMode, Config, Role},
-    edges, input_share, obs, startup,
+    display_profiles, edges, input_share, obs, startup,
     supervisor::Job,
     usage, video,
 };
@@ -87,6 +87,18 @@ const AUDIO_STATS: usize = 152;
 const VIDEO_DETAILS: usize = 153;
 const OBS_DETAILS: usize = 154;
 const OUTPUT_RESOLUTION: usize = 155;
+const PROFILE: usize = 156;
+const PROFILE_NAME: usize = 157;
+const PROFILE_SAVE: usize = 220;
+const PROFILE_APPLY: usize = 221;
+const PROFILE_DELETE: usize = 222;
+const DISPLAY_SETTINGS: usize = 223;
+const PROFILE_KEEP: usize = 224;
+const PROFILE_REVERT: usize = 225;
+const TASKBAR_SETTINGS: usize = 226;
+const PROFILE_DETAILS: usize = 317;
+const PROFILE_CONFIRM: usize = 318;
+const MENU_PROFILE_FIRST: usize = 600;
 const EDGE_HOME: usize = 210;
 const EDGE_STATUS: usize = 311;
 const PREVIEW_HOST: usize = 310;
@@ -192,15 +204,23 @@ enum Page {
     Audio,
     Connection,
     Settings,
+    Monitors,
 }
 impl Page {
-    const ALL: [Self; 4] = [Self::Video, Self::Audio, Self::Connection, Self::Settings];
+    const ALL: [Self; 5] = [
+        Self::Video,
+        Self::Audio,
+        Self::Connection,
+        Self::Settings,
+        Self::Monitors,
+    ];
     fn title(self) -> &'static str {
         match self {
             Self::Video => "Hình ảnh",
             Self::Audio => "Âm thanh",
             Self::Connection => "Kết nối",
             Self::Settings => "Cài đặt",
+            Self::Monitors => "Màn hình",
         }
     }
 }
@@ -281,6 +301,9 @@ struct State {
     edge_attempted: String,
     usage: Option<usage::Sampler>,
     usage_snapshot: usage::Snapshot,
+    queued_profile: Option<display_profiles::Profile>,
+    profile_guard: Option<display_profiles::Guard>,
+    profile_resume: [bool; 2],
 }
 fn secondary_video_bounds(id: usize, width: i32, height: i32, wide: bool) -> Option<[i32; 4]> {
     let (source_width, quality_x, quality_width, buffer_x, buffer_width, row_y) = if wide {
@@ -473,6 +496,9 @@ impl State {
             || self.edges.is_some()
     }
     fn visible(&self, item: &Item) -> bool {
+        if matches!(item.id, PROFILE_KEEP | PROFILE_REVERT) && self.profile_guard.is_none() {
+            return false;
+        }
         if !edges::AVAILABLE
             && matches!(
                 item.id,
@@ -1374,6 +1400,60 @@ impl State {
                 item.bounds[1] += 84;
             }
         }
+        self.combo(Page::Monitors, Visibility::All, PROFILE, "Hồ sơ đã lưu", 0)?;
+        self.row(
+            Page::Monitors,
+            Visibility::All,
+            PROFILE_NAME,
+            "Tên hồ sơ",
+            52,
+            w!("EDIT"),
+            WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+        )?;
+        for (id, title, x, y, width) in [
+            (PROFILE_APPLY, "Áp dụng", 0, 106, 112),
+            (PROFILE_SAVE, "Lưu hiện tại", 124, 106, 136),
+            (PROFILE_DELETE, "Xóa", 272, 106, 80),
+            (DISPLAY_SETTINGS, "Cấu hình Windows", 0, 154, 188),
+            (TASKBAR_SETTINGS, "Taskbar · Windhawk", 200, 154, 188),
+            (PROFILE_KEEP, "Giữ bố cục", 0, 248, 136),
+            (PROFILE_REVERT, "Hoàn tác", 148, 248, 112),
+        ] {
+            self.item(
+                id,
+                Some(Page::Monitors),
+                Visibility::All,
+                w!("BUTTON"),
+                title,
+                WS_TABSTOP,
+                [x, y, width, 36],
+                false,
+                Font::Body,
+            )?;
+        }
+        self.item(
+            PROFILE_CONFIRM,
+            Some(Page::Monitors),
+            Visibility::All,
+            w!("STATIC"),
+            "Chỉ các màn hình trong hồ sơ được bật trên desktop Windows.",
+            WINDOW_STYLE(0),
+            [0, 202, 792, 38],
+            true,
+            Font::Body,
+        )?;
+        self.item(
+            PROFILE_DETAILS,
+            Some(Page::Monitors),
+            Visibility::All,
+            w!("STATIC"),
+            "",
+            WINDOW_STYLE(0),
+            [0, 302, 792, 360],
+            true,
+            Font::Body,
+        )?;
+        self.profile_choices(None);
         for (id, labels) in [
             (ROLE, vec!["Máy gaming", "Máy streaming"]),
             (MODE, vec!["Màn hình", "Cửa sổ", "Ứng dụng toàn màn hình"]),
@@ -1606,6 +1686,195 @@ impl State {
                 self.config.source_display = exact[0].2.clone();
             } else if candidates.len() == 1 {
                 self.config.source_display = candidates[0].2.clone();
+            }
+        }
+    }
+    fn profile_choices(&mut self, selected: Option<&str>) {
+        let profiles = &self.config.display_profiles;
+        let selected = selected
+            .and_then(|name| profiles.iter().position(|p| p.name == name))
+            .or_else(|| (!profiles.is_empty()).then_some(0));
+        choices(
+            self.hwnd,
+            PROFILE,
+            "Chọn hồ sơ",
+            &profiles.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
+            selected,
+        );
+        set_text(
+            self.hwnd,
+            PROFILE_NAME,
+            selected.map(|i| profiles[i].name.as_str()).unwrap_or(""),
+        );
+        set_text(
+            self.hwnd,
+            PROFILE_DETAILS,
+            &selected.map(|i| profiles[i].summary()).unwrap_or_else(|| {
+                "Sắp xếp và bật/tắt màn trong Cấu hình Windows, rồi lưu lại tại đây.".into()
+            }),
+        );
+        let rows = selected.map_or(2, |i| profiles[i].screens.len()) as i32;
+        if let Some(item) = self.items.iter_mut().find(|i| i.id == PROFILE_DETAILS) {
+            item.bounds[1] = 244;
+            item.bounds[3] = (rows * 28 + 16).max(80);
+        }
+    }
+    fn begin_profile(&mut self, profile: display_profiles::Profile) -> Result<(), String> {
+        if self.profile_guard.is_some() || self.queued_profile.is_some() {
+            return Err("Đang chuyển bố cục màn hình.".into());
+        }
+        self.flush_save()?;
+        profile.validate()?;
+        self.profile_choices(Some(&profile.name));
+        self.profile_resume = [self.video.is_some(), self.bridge.is_some()];
+        for job in [&self.video, &self.bridge].into_iter().flatten() {
+            job.request_stop();
+        }
+        self.restore_attempted[0] = true;
+        self.restore_attempted[1] = true;
+        self.queued_profile = Some(profile);
+        self.set_page(Page::Monitors);
+        self.show();
+        self.note = "Đang chuyển bố cục…".into();
+        Ok(())
+    }
+    fn finish_profile(&mut self) {
+        if let Err(error) = self.refresh() {
+            self.error = Some(error);
+        }
+        for (i, resume) in self.profile_resume.iter().enumerate() {
+            self.restore_attempted[i] = !resume;
+        }
+        // Resume jobs that were active before switching even when sign-in restore is disabled.
+        let restore = self.config.resume_on_launch;
+        self.config.resume_on_launch = true;
+        self.restore_jobs();
+        self.config.resume_on_launch = restore;
+        self.profile_resume = [false; 2];
+    }
+    fn poll_profile(&mut self) {
+        if self.queued_profile.is_some() && self.video.is_none() && self.bridge.is_none() {
+            let profile = self.queued_profile.take().unwrap();
+            match display_profiles::Guard::start(&profile) {
+                Ok(guard) => self.profile_guard = Some(guard),
+                Err(error) => {
+                    self.error = Some(error);
+                    self.finish_profile();
+                }
+            }
+        }
+        let event = self
+            .profile_guard
+            .as_mut()
+            .and_then(display_profiles::Guard::poll);
+        if let Some(event) = event {
+            match event {
+                display_profiles::Event::Ready => {
+                    self.show();
+                    // Keep the confirmation window reachable when its previous monitor was disabled.
+                    unsafe {
+                        let monitor =
+                            MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+                        let mut info = MONITORINFO {
+                            cbSize: size_of::<MONITORINFO>() as u32,
+                            ..Default::default()
+                        };
+                        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+                            let _ = SetWindowPos(
+                                self.hwnd,
+                                None,
+                                info.rcWork.left + 24,
+                                info.rcWork.top + 24,
+                                0,
+                                0,
+                                SWP_NOSIZE | SWP_NOZORDER,
+                            );
+                        }
+                    }
+                }
+                final_event => {
+                    self.profile_guard.take();
+                    self.note = match final_event {
+                        display_profiles::Event::Kept => "Đã giữ bố cục màn hình".into(),
+                        display_profiles::Event::Reverted => "Đã khôi phục bố cục cũ".into(),
+                        display_profiles::Event::Error(error) => {
+                            self.error = Some(error);
+                            String::new()
+                        }
+                        _ => unreachable!(),
+                    };
+                    self.finish_profile();
+                }
+            }
+            self.layout();
+        }
+        let confirmation = self
+            .profile_guard
+            .as_ref()
+            .map(|g| {
+                if g.ready_at.is_some() {
+                    format!("Giữ bố cục này? Tự hoàn tác sau {} giây.", g.seconds_left())
+                } else {
+                    "Windows đang chuyển bố cục…".into()
+                }
+            })
+            .unwrap_or_else(|| {
+                "Chỉ các màn hình trong hồ sơ được bật trên desktop Windows.".into()
+            });
+        set_text(self.hwnd, PROFILE_CONFIRM, &confirmation);
+        let switching = self.queued_profile.is_some() || self.profile_guard.is_some();
+        let details_y = if self.profile_guard.is_some() {
+            302
+        } else {
+            244
+        };
+        if let Some(item) = self.items.iter_mut().find(|i| i.id == PROFILE_DETAILS) {
+            if item.bounds[1] != details_y {
+                item.bounds[1] = details_y;
+                self.layout();
+            }
+        }
+        for id in [
+            PROFILE,
+            PROFILE_NAME,
+            PROFILE_SAVE,
+            PROFILE_DELETE,
+            PROFILE_APPLY,
+            DISPLAY_SETTINGS,
+            VIDEO,
+            BRIDGE,
+            ROLE,
+            REFRESH,
+        ] {
+            if switching {
+                unsafe {
+                    let _ = EnableWindow(control(self.hwnd, id), false);
+                }
+            }
+        }
+        for id in [PROFILE, PROFILE_NAME, PROFILE_SAVE, DISPLAY_SETTINGS] {
+            if !switching {
+                unsafe {
+                    let _ = EnableWindow(control(self.hwnd, id), true);
+                }
+            }
+        }
+        for id in [PROFILE_APPLY, PROFILE_DELETE] {
+            unsafe {
+                let _ = EnableWindow(
+                    control(self.hwnd, id),
+                    !switching && picked(self.hwnd, PROFILE).is_some(),
+                );
+            }
+        }
+        for id in [PROFILE_KEEP, PROFILE_REVERT] {
+            unsafe {
+                let _ = EnableWindow(
+                    control(self.hwnd, id),
+                    self.profile_guard
+                        .as_ref()
+                        .is_some_and(|g| g.ready_at.is_some()),
+                );
             }
         }
     }
@@ -2305,9 +2574,108 @@ impl State {
         {
             return self.refresh_displays();
         }
-        if (TAB_FIRST..TAB_FIRST + 4).contains(&id) && notification == BN_CLICKED {
+        if (TAB_FIRST..TAB_FIRST + Page::ALL.len()).contains(&id) && notification == BN_CLICKED {
             self.set_page(Page::ALL[id - TAB_FIRST]);
             return Ok(());
+        }
+        if id == PROFILE && notification == CBN_SELCHANGE {
+            if let Some(profile) =
+                picked(self.hwnd, PROFILE).and_then(|i| self.config.display_profiles.get(i))
+            {
+                set_text(self.hwnd, PROFILE_NAME, &profile.name);
+                set_text(self.hwnd, PROFILE_DETAILS, &profile.summary());
+                if let Some(item) = self.items.iter_mut().find(|i| i.id == PROFILE_DETAILS) {
+                    item.bounds[3] = (profile.screens.len() as i32 * 28 + 16).max(80);
+                }
+            }
+            return Ok(());
+        }
+        if notification == BN_CLICKED {
+            if id == TASKBAR_SETTINGS {
+                let path = std::env::var_os("LOCALAPPDATA")
+                    .map(std::path::PathBuf::from)
+                    .ok_or("Không tìm thấy thư mục ứng dụng.")?
+                    .join("Programs/Windhawk/windhawk.exe");
+                if !path.is_file() {
+                    return Err("Chưa cài Windhawk trên máy này.".into());
+                }
+                std::process::Command::new(path)
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+                return Ok(());
+            }
+            if id == DISPLAY_SETTINGS {
+                unsafe {
+                    ShellExecuteW(
+                        self.hwnd,
+                        w!("open"),
+                        w!("ms-settings:display"),
+                        None,
+                        None,
+                        SW_SHOWNORMAL,
+                    );
+                }
+                return Ok(());
+            }
+            if matches!(id, PROFILE_KEEP | PROFILE_REVERT) {
+                if let Some(guard) = self.profile_guard.as_mut() {
+                    guard.confirm(id == PROFILE_KEEP)?;
+                }
+                return Ok(());
+            }
+            if id == PROFILE_APPLY || (MENU_PROFILE_FIRST..MENU_PROFILE_FIRST + 8).contains(&id) {
+                let selected = if id == PROFILE_APPLY {
+                    picked(self.hwnd, PROFILE)
+                } else {
+                    Some(id - MENU_PROFILE_FIRST)
+                };
+                let profile = selected
+                    .and_then(|i| self.config.display_profiles.get(i))
+                    .cloned()
+                    .ok_or("Chọn hồ sơ màn hình trước.")?;
+                return self.begin_profile(profile);
+            }
+            if id == PROFILE_SAVE {
+                if self.profile_guard.is_some() || self.queued_profile.is_some() {
+                    return Err("Đang chuyển bố cục.".into());
+                }
+                self.flush_save()?;
+                let name = text(self.hwnd, PROFILE_NAME).trim().to_string();
+                let profile = display_profiles::capture(name.clone())?;
+                let old = self.config.display_profiles.clone();
+                if let Some(existing) = self
+                    .config
+                    .display_profiles
+                    .iter_mut()
+                    .find(|p| p.name.eq_ignore_ascii_case(&name))
+                {
+                    *existing = profile;
+                } else {
+                    self.config.display_profiles.push(profile);
+                }
+                if let Err(error) = self.flush_save() {
+                    self.config.display_profiles = old;
+                    return Err(error);
+                }
+                self.profile_choices(Some(&name));
+                self.note = "Đã lưu bố cục màn hình".into();
+                return Ok(());
+            }
+            if id == PROFILE_DELETE {
+                if self.profile_guard.is_some() || self.queued_profile.is_some() {
+                    return Err("Đang chuyển bố cục.".into());
+                }
+                if let Some(i) = picked(self.hwnd, PROFILE) {
+                    let old = self.config.display_profiles.clone();
+                    self.config.display_profiles.remove(i);
+                    if let Err(error) = self.flush_save() {
+                        self.config.display_profiles = old;
+                        return Err(error);
+                    }
+                    self.profile_choices(None);
+                }
+                return Ok(());
+            }
         }
         if id == ROLE && notification == CBN_SELCHANGE {
             self.config.role = if index(self.hwnd, ROLE) == Some(1) {
@@ -2716,8 +3084,9 @@ impl State {
                         height_item = usage_height;
                         width_item = (width - 48).max(200);
                     }
-                    id if (TAB_FIRST..TAB_FIRST + 4).contains(&id) => {
-                        width_item = (width - 48 - 24) / 4;
+                    id if (TAB_FIRST..TAB_FIRST + Page::ALL.len()).contains(&id) => {
+                        width_item = (width - 48 - 8 * (Page::ALL.len() as i32 - 1))
+                            / Page::ALL.len() as i32;
                         x = 24 + (id - TAB_FIRST) as i32 * (width_item + 8);
                     }
                     _ => {}
@@ -2805,7 +3174,7 @@ impl State {
                     false,
                 );
                 let _ = ShowWindow(item.hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
-                if (TAB_FIRST..TAB_FIRST + 4).contains(&item.id) {
+                if (TAB_FIRST..TAB_FIRST + Page::ALL.len()).contains(&item.id) {
                     SendMessageW(
                         item.hwnd,
                         BM_SETCHECK,
@@ -3156,6 +3525,8 @@ impl State {
             self.error = Some(error);
         }
         self.closing = true;
+        self.queued_profile.take();
+        self.profile_guard.take();
         self.cancel_jobs();
         self.update_controls();
     }
@@ -3309,7 +3680,12 @@ impl State {
                 }
             }
         }
-        if !self.smoke && !self.closing && self.restore_check.elapsed() >= Duration::from_secs(2) {
+        if !self.smoke
+            && !self.closing
+            && self.queued_profile.is_none()
+            && self.profile_guard.is_none()
+            && self.restore_check.elapsed() >= Duration::from_secs(2)
+        {
             if [
                 self.config.video_enabled,
                 self.config.bridge_enabled,
@@ -3346,6 +3722,9 @@ impl State {
         }
         if visible || self.closing {
             self.update_controls();
+        }
+        if !self.smoke && !self.closing {
+            self.poll_profile();
         }
         if self.closing && !self.busy() {
             self.preview.take();
@@ -3737,6 +4116,22 @@ impl State {
         self.startup_synced = false;
         self.smoke = false;
         let result = (|| {
+            self.set_page(Page::Monitors);
+            self.config.display_profiles.clear();
+            set_text(self.hwnd, PROFILE_NAME, "Kiểm tra bố cục");
+            self.command(PROFILE_SAVE, BN_CLICKED)?;
+            if Config::load(&path)?.display_profiles.len() != 1 {
+                return Err("Hồ sơ màn hình chưa được lưu.".into());
+            }
+            self.command(PROFILE, CBN_SELCHANGE)?;
+            if !text(self.hwnd, PROFILE_DETAILS).contains("Hz") {
+                return Err("Chưa hiện thông tin bố cục đã lưu.".into());
+            }
+            self.command(PROFILE_DELETE, BN_CLICKED)?;
+            if !Config::load(&path)?.display_profiles.is_empty() {
+                return Err("Chưa xóa được hồ sơ màn hình.".into());
+            }
+            println!("UI profiles: current layout saved/reloaded/deleted without changing Windows topology.");
             self.config.obs_source = "Missing saved capture source".into();
             self.obs_sources.clear();
             self.obs_source_choices();
@@ -3792,6 +4187,7 @@ impl State {
         self.smoke = true;
         self.path = old_path;
         self.config = old_config;
+        self.profile_choices(None);
         self.obs_sources = old_sources;
         self.obs_source_choices();
         self.last_saved = old_saved;
@@ -3967,6 +4363,30 @@ unsafe fn tray_menu(hwnd: HWND) -> usize {
         return 0;
     };
     let _ = AppendMenuW(menu, MF_STRING, MENU_SHOW, w!("Mở ứng dụng"));
+    STATE.with(|s| {
+        if let Ok(slot) = s.try_borrow() {
+            if let Some(state) = slot.as_ref() {
+                if !state.config.display_profiles.is_empty() {
+                    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+                    for (i, profile) in state.config.display_profiles.iter().enumerate() {
+                        let label = wide(&format!("Bố cục: {}", profile.name.replace('&', "&&")));
+                        let flags =
+                            if state.profile_guard.is_some() || state.queued_profile.is_some() {
+                                MF_STRING | MF_GRAYED
+                            } else {
+                                MF_STRING
+                            };
+                        let _ = AppendMenuW(
+                            menu,
+                            flags,
+                            MENU_PROFILE_FIRST + i,
+                            PCWSTR(label.as_ptr()),
+                        );
+                    }
+                }
+            }
+        }
+    });
     let _ = AppendMenuW(menu, MF_STRING, MENU_STOP, w!("Dừng tất cả"));
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
     let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Thoát ứng dụng"));
@@ -4149,6 +4569,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                     "version": env!("CARGO_PKG_VERSION"), "pid":std::process::id(),
                     "role":state.config.role, "jitter_ms":state.config.jitter_ms,
                     "output_resolution":state.config.output_resolution, "output_options":state.output_resolutions,
+                    "monitor_profiles":state.config.display_profiles.iter().map(|p| &p.name).collect::<Vec<_>>(),
+                    "profile_switching":state.queued_profile.is_some() || state.profile_guard.is_some(),
                     "displays":state.displays.iter().map(|d| serde_json::json!({
                         "name":d.name, "label":d.label, "width":d.width, "height":d.height, "hdr":d.hdr
                     })).collect::<Vec<_>>(),
@@ -4158,6 +4580,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                         "hdmi_output":text(state.hwnd, HDMI), "listening_output":text(state.hwnd, LISTEN),
                         "usage":text(state.hwnd,USAGE),
                         "usage_sampling":state.usage.as_ref().is_some_and(usage::Sampler::is_active),
+                        "window_visible":IsWindowVisible(state.hwnd).as_bool(),
                         "preview_alive":state.preview.as_ref().is_some_and(obs::EmbeddedPreview::is_alive)},
                     "usage":state.usage_snapshot,
                     "video":state.video.as_ref().map(|job| {
@@ -4422,6 +4845,9 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         edge_attempted: String::new(),
         usage: None,
         usage_snapshot: usage::Snapshot::default(),
+        queued_profile: None,
+        profile_guard: None,
+        profile_resume: [false; 2],
     };
     if let Err(error) = state.build() {
         unsafe {
@@ -4445,7 +4871,8 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
             }
         }
     }
-    let hidden = state.config.start_hidden && tray_added && !force_show && !smoke;
+    let background = std::env::args().any(|arg| arg == "--background");
+    let hidden = (state.config.start_hidden || background) && tray_added && !force_show && !smoke;
     STATE.with(|s| *s.borrow_mut() = Some(state));
     unsafe {
         // A caller's STARTUPINFO affects the first call. Apply the saved choice explicitly,

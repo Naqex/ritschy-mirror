@@ -139,6 +139,7 @@ impl ImageSettings {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub display_profiles: Vec<crate::display_profiles::Profile>,
     pub edges: EdgeSettings,
     pub version: u32,
     pub role: Role,
@@ -183,6 +184,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            display_profiles: Vec::new(),
             edges: EdgeSettings::default(),
             version: 1,
             role: Role::Gaming,
@@ -228,6 +230,16 @@ impl Default for Config {
 
 impl Config {
     pub fn validate(&self) -> Result<(), String> {
+        if self.display_profiles.len() > 8 {
+            return Err("Lưu tối đa 8 hồ sơ màn hình.".into());
+        }
+        let mut names = std::collections::HashSet::new();
+        for profile in &self.display_profiles {
+            profile.validate()?;
+            if !names.insert(profile.name.to_lowercase()) {
+                return Err("Tên hồ sơ màn hình bị trùng.".into());
+            }
+        }
         if self.edges.port == 0 {
             return Err("Cổng chuyển chuột phải khác 0.".into());
         }

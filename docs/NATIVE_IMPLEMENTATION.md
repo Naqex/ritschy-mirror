@@ -1,5 +1,86 @@
 # Native prototype implementation and verification
 
+## Version 0.5.14 — display profiles and native taskbar tray integration, 2026-12-07
+
+The new Màn hình page stores up to eight named local monitor profiles in the
+existing atomic config file. A profile captures the active Windows display set,
+desktop positions (including the primary source at 0,0), orientation, source
+resolution, refresh rational and target signal timing. Applying a profile enables
+only its listed screens; other outputs are logically disabled on the Windows
+desktop, not physically powered off. This first version captures an existing
+Extend arrangement rather than adding a second drag-and-drop display editor;
+Cấu hình Windows opens the native editor, then Lưu hiện tại captures it. Duplicate
+layouts are rejected. DPI, HDR toggles and application-window positions are not
+captured or modified by this feature.
+
+Profiles use monitor device identities, not persisted GDI display numbers or
+adapter LUIDs. Each apply resolves the currently available paths, reserves active
+sources before inactive outputs, reconstructs source/target modes and calls
+SetDisplayConfig with SDC_VALIDATE before any change. Missing devices or an
+unsupported mode fail without disabling the rest of the desktop. The Windows
+settings database is updated only after Giữ bố cục. Current identity still depends
+on the physical connection; moving a monitor to another port may require saving
+the profile again. API behavior is described in Microsoft's
+[SetDisplayConfig reference](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setdisplayconfig).
+
+A short-lived independent instance of the same Rust executable owns the original
+CCD topology while applying a profile. It reverts after 20 seconds without
+confirmation, on explicit Hoàn tác or when the parent's pipe closes. Broken
+stdout during initial confirmation also causes rollback. Mirror exposes the
+confirmation window on the new primary screen. Video and HDMI bridge jobs stop
+before switching and resume afterward if their saved endpoints are available;
+LAN audio is not stopped. The tray menu lists saved profiles for quick switching.
+No new permanent polling worker or service is added for monitor profiles.
+
+On the gaming PC, the approved taskbar integration uses signed Windhawk 1.7.3
+portable plus the MIT-licensed Taskbar multi-tray 1.4.0 by EDM115. The upstream
+mod source at `f6470005e136cc0a0aec0119553f48ef2b7d313f` was compiled locally with
+Windhawk's bundled native compiler. It targets only Explorer and ShellHost, with
+`monitorMode=all`, `components=all`, `componentsScope=copiedTaskbars`; the primary
+tray remains native. Windows multi-monitor taskbars show all application windows
+and inherit the primary grouping setting. The portable app is under the current
+user's Programs directory, with a current-user Startup shortcut. No service,
+replacement taskbar or mod source/binary is bundled in Mirror's portable kit.
+The page's Taskbar · Windhawk button opens its controls. See the official
+[mod description](https://windhawk.net/mods/taskbar-multi-tray) and
+[engine release](https://github.com/ramensoftware/windhawk/releases/tag/v1.7.3).
+
+Verification: GNU Release build and the app-owned UI smoke passed, including
+saving/reloading/deleting a real current profile using a temporary config without
+changing Windows topology. Current five-display CCD reconstruction passed Windows
+validation. Two same-layout watchdog transactions exercised explicit keep and
+parent-pipe closure/revert, with desktop identities, positions and dimensions
+unchanged afterward. Initial local presets are Đầy đủ (hiện tại) and Chỉ màn chính.
+The latter has not been applied during testing, to avoid moving the owner's open
+windows. A physical disable/re-enable, missing-cable rollback, new login after
+adding the Windhawk shortcut and gaming FPS/latency benchmark were not run.
+
+On Windows build 26300.9974, diagnostic mod output showed successful initialization
+in Explorer/ShellHost, tray/control-center layout and hit testing on primary and
+secondary taskbars. After a host reboot during implementation, the portable app
+was started again and its user Startup entry was added. The owner subsequently
+confirmed tray icons/hidden-icons/control-center availability and working menus
+on secondary taskbars. Mod diagnostic logging is disabled for normal use. Its
+separate process had about 14 MiB working set in one snapshot; this excludes mod
+cost inside Explorer and is not a performance comparison.
+
+Backups of the previous executable/config and prior multi-monitor registry values
+are local and excluded from Git. To undo taskbar mirroring, disable Taskbar
+multi-tray in Windhawk; exiting Windhawk also unloads it. Remove its own Startup
+shortcut to stop future launches. Downgrading Mirror also requires restoring its
+matching config backup, because earlier versions reject the new profile field.
+Profiles and taskbar integration were deployed only to the gaming PC in this pass.
+The owner's subsequent workflow preference requires background build/test/update
+runs. The new `--background` launch override starts in the tray without altering
+saved startup preferences and does not activate an already-running instance.
+On-demand UI status exposes actual window visibility. Future routine deployment
+uses this override and redirected logs; visible UI smoke is reserved for explicit
+interactive verification, rather than run during ordinary updates.
+Final background-start and repeated-instance probes both reported
+`window_visible=false`, `usage_sampling=false` and no UI/audio worker error.
+The final Release build completed in 26.00s; executable size is 1,551,360 bytes,
+SHA-256 `6B896C2B2482821962A6619AA1A857D13C681CC84890FE5B3320F18BAE55002B`.
+
 ## Version 0.5.13 — refresh stale display selectors, 2026-12-07
 
 Reproduced on the gaming PC: the live UI listed four outputs, omitting the HDR

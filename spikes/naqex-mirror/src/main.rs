@@ -3,6 +3,7 @@
 mod audio;
 mod audio_mix;
 mod config;
+mod display_profiles;
 mod edges;
 mod input_share;
 mod obs;
@@ -31,6 +32,8 @@ fn main() {
                 | "--obs-preview"
                 | "--edge-check"
                 | "--audio-status"
+                | "--display-check"
+                | "--display-profile-current"
         )
     });
     if cli {
@@ -54,6 +57,8 @@ fn main() {
                     | "--obs-preview"
                     | "--edge-check"
                     | "--audio-status"
+                    | "--display-check"
+                    | "--display-profile-current"
             )
         }) {
             use windows::core::{w, PCWSTR};
@@ -74,12 +79,37 @@ fn main() {
 
 fn execute() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--display-watchdog") {
+        if let Err(error) = display_profiles::watchdog() {
+            println!(
+                "{}",
+                serde_json::to_string(&display_profiles::Event::Error(error)).unwrap()
+            );
+        }
+        return Ok(());
+    }
+    if args.iter().any(|arg| arg == "--display-check") {
+        display_profiles::validate_current()?;
+        println!("Current display profile validates without changing Windows topology.");
+        return Ok(());
+    }
+    if args.iter().any(|arg| arg == "--display-profile-current") {
+        println!(
+            "{}",
+            serde_json::to_string(&display_profiles::capture("Hiện tại".into())?)
+                .map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
     if args.iter().any(|arg| arg == "--help") {
         println!("Naqex Mirror · native prototype\n\
           No arguments: open settings; optionally restore saved enabled jobs.\n\
           --inventory: list active displays and playback devices; no private IDs.\n\
+          --display-check: validate current monitor profile without changing the desktop.\n\
+          --display-profile-current: export current monitor profile JSON for local diagnostics.\n\
           --ui-smoke: create settings and exit without starting workers.\n\
           --show: open settings even when hidden startup is enabled.\n\
+          --background: start in tray without changing saved startup preferences.\n\
           --preview: show the secondary-PC video page; resume preview only when previously enabled.\n\
           --startup: Windows sign-in entrypoint; respects saved restore preferences.\n\
           --remember-displays --source NAME --target NAME: remember stable display identities only.\n\
@@ -211,7 +241,11 @@ fn execute() -> Result<(), String> {
     let diagnostic = args
         .iter()
         .any(|arg| matches!(arg.as_str(), "--run" | "--ui-smoke"));
-    let Some(instance) = Instance::acquire(diagnostic, args.iter().any(|arg| arg == "--startup"))?
+    let Some(instance) = Instance::acquire(
+        diagnostic,
+        args.iter()
+            .any(|arg| matches!(arg.as_str(), "--startup" | "--background")),
+    )?
     else {
         return Ok(());
     };
