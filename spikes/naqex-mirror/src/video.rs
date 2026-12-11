@@ -58,6 +58,7 @@ pub struct VideoConfig {
 pub struct VideoStats {
     pub acquired: AtomicU64,
     pub presented: AtomicU64,
+    pub output_fps_milli: AtomicU64,
     pub idle: AtomicU64,
     pub gpu_copies: AtomicU64,
     pub output_width: AtomicU64,
@@ -1078,6 +1079,8 @@ pub fn run(
         // retain readiness instead of consuming a second signal without present.
         let mut present_ready = false;
         let mut last_tuning = config.clone();
+        let mut fps_window_start = Instant::now();
+        let mut fps_window_frames = 0u64;
         while !stop.load(Ordering::Acquire) && window.pump() {
             let now = Instant::now();
             if now < next {
@@ -1288,6 +1291,16 @@ pub fn run(
                     .map_err(|e| format!("Output device lost: {}", message(e)))?;
             }
             stats.presented.fetch_add(1, Ordering::Relaxed);
+            fps_window_frames += 1;
+            let fps_elapsed = fps_window_start.elapsed();
+            if fps_elapsed >= Duration::from_secs(1) {
+                stats.output_fps_milli.store(
+                    (fps_window_frames as f64 / fps_elapsed.as_secs_f64() * 1000.0).round() as u64,
+                    Ordering::Relaxed,
+                );
+                fps_window_frames = 0;
+                fps_window_start = Instant::now();
+            }
             last_tuning = config;
             present_ready = false;
         }

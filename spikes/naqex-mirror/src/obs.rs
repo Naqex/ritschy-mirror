@@ -4,6 +4,8 @@ use sha2::{Digest, Sha256};
 use std::{
     ffi::c_void,
     path::PathBuf,
+    sync::mpsc,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 use windows::{
@@ -325,6 +327,389 @@ impl Client {
         Err("Không nhận được kết quả từ OBS.".into())
     }
 }
+
+#[derive(Clone, Default, serde::Serialize)]
+pub struct RuntimeStats {
+    pub error: Option<String>,
+    pub capture_resolution: Option<String>,
+    pub capture_fps: Option<f64>,
+    pub capture_format: Option<String>,
+    pub capture_color: Option<String>,
+    pub capture_buffering: Option<String>,
+    pub active_fps: Option<f64>,
+    pub canvas_resolution: Option<String>,
+    pub output_resolution: Option<String>,
+    pub configured_fps: Option<f64>,
+    pub render_drop_percent: Option<f64>,
+    pub output_drop_percent: Option<f64>,
+    pub cpu_percent: Option<f64>,
+    pub memory_mb: Option<f64>,
+    pub bitrate_mbps: Option<f64>,
+    pub output_kind: Option<String>,
+}
+impl RuntimeStats {
+    pub fn capture_details(&self) -> String {
+        if let Some(error) = &self.error {
+            return format!("Chưa đọc được nguồn capture OBS · {error}");
+        }
+        let mut parts = Vec::new();
+        if let Some(resolution) = &self.capture_resolution {
+            parts.push(format!("{resolution} đặt"));
+        }
+        if let Some(fps) = self.capture_fps {
+            parts.push(format!("{fps:.2} fps đặt"));
+        }
+        if let Some(format) = &self.capture_format {
+            parts.push(format!("pixel {format}"));
+        }
+        if let Some(color) = &self.capture_color {
+            parts.push(color.clone());
+        }
+        if let Some(buffering) = &self.capture_buffering {
+            parts.push(buffering.clone());
+        }
+        if parts.is_empty() {
+            "Đang đọc chế độ capture card…".into()
+        } else {
+            format!("Nguồn card · {}", parts.join(" · "))
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        if let Some(error) = &self.error {
+            return format!("OBS chưa có số liệu · {error}");
+        }
+        let fps = self
+            .active_fps
+            .map(|v| format!("{v:.1} fps thực"))
+            .unwrap_or_else(|| "FPS OBS —".into());
+        let rate = |value: Option<f64>| {
+            value
+                .map(|v| format!("{v:.1}%"))
+                .unwrap_or_else(|| "—".into())
+        };
+        let output = match (&self.output_kind, self.bitrate_mbps) {
+            (Some(kind), Some(rate)) => format!("{kind} {rate:.1} Mb/s"),
+            (Some(kind), None) => format!("{kind} đang khởi động"),
+            _ => "Chưa stream/ghi".into(),
+        };
+        let canvas = self.canvas_resolution.as_deref().unwrap_or("—");
+        let output_size = self.output_resolution.as_deref().unwrap_or("—");
+        let configured = self
+            .configured_fps
+            .map(|v| format!("{v:.2} fps đặt"))
+            .unwrap_or_default();
+        let cpu = self
+            .cpu_percent
+            .map(|v| format!("{v:.1}%"))
+            .unwrap_or_else(|| "—".into());
+        let memory = self
+            .memory_mb
+            .map(|v| format!("{v:.0} MB"))
+            .unwrap_or_else(|| "—".into());
+        format!(
+            "OBS {fps} · {configured} · rớt dựng {} · rớt xuất {}\r\nCanvas {canvas} → {output_size} · CPU {cpu} · RAM {memory} · {output}",
+            rate(self.render_drop_percent),
+            rate(self.output_drop_percent)
+        )
+    }
+}
+
+struct RuntimeClient {
+    client: Client,
+    source: String,
+    format_options: Vec<Value>,
+    previous_frames: Option<(u64, u64, u64, u64)>,
+    previous_output: Option<(Instant, String, u64)>,
+}
+impl RuntimeClient {
+    fn connect(source: String) -> Result<Self, String> {
+        let path = root()?.join("plugin_config/obs-websocket/config.json");
+        let config: Value = serde_json::from_slice(
+            &std::fs::read(path)
+                .map_err(|_| "Chưa đọc được cấu hình OBS WebSocket.".to_string())?,
+        )
+        .map_err(|_| "Cấu hình OBS WebSocket không hợp lệ.".to_string())?;
+        let port = config["server_port"].as_u64().unwrap_or(4455);
+        if !(1..=65535).contains(&port) {
+            return Err("Cổng OBS WebSocket không hợp lệ.".into());
+        }
+        let client = Client::connect(port as u16)?;
+        client.identify(config["server_password"].as_str().unwrap_or(""))?;
+        let format_options = client
+            .request(
+                "GetInputPropertiesListPropertyItems",
+                json!({"inputName":source,"propertyName":"video_format"}),
+            )
+            .ok()
+            .and_then(|value| value["propertyItems"].as_array().cloned())
+            .unwrap_or_default();
+        Ok(Self {
+            client,
+            source,
+            format_options,
+            previous_frames: None,
+            previous_output: None,
+        })
+    }
+
+    fn poll(&mut self) -> Result<RuntimeStats, String> {
+        let input = self
+            .client
+            .request("GetInputSettings", json!({"inputName":self.source}))?;
+        let settings = &input["inputSettings"];
+        let resolution = settings["resolution"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .map(|v| v.replace('x', " × "));
+        let interval = settings["frame_interval"].as_i64().unwrap_or(0);
+        let capture_fps = (interval > 0).then_some(10_000_000.0 / interval as f64);
+        let format = settings["video_format"]
+            .as_str()
+            .filter(|v| !v.is_empty() && *v != "Any")
+            .map(str::to_owned)
+            .or_else(|| {
+                self.format_options
+                    .iter()
+                    .find(|item| item["itemValue"] == settings["video_format"])
+                    .and_then(|item| item["itemName"].as_str())
+                    .filter(|name| !name.is_empty() && *name != "Any")
+                    .map(str::to_owned)
+            });
+        let color_space = match settings["color_space"].as_i64() {
+            Some(0) => Some("Rec.709 (mặc định)".to_string()),
+            Some(1) => Some("Rec.601".to_string()),
+            Some(2) => Some("Rec.709".to_string()),
+            Some(3) => Some("sRGB".to_string()),
+            Some(4) => Some("Rec.2100 PQ".to_string()),
+            Some(5) => Some("Rec.2100 HLG".to_string()),
+            _ => settings["color_space"]
+                .as_str()
+                .filter(|v| !v.is_empty() && *v != "Default")
+                .map(str::to_owned),
+        };
+        let color_range = match settings["color_range"].as_i64() {
+            Some(0) => Some("range mặc định".to_string()),
+            Some(1) => Some("Limited".to_string()),
+            Some(2) => Some("Full".to_string()),
+            _ => settings["color_range"].as_str().map(|value| match value {
+                "Default" => "range mặc định".to_string(),
+                "Partial" | "Limited" => "Limited".to_string(),
+                "Full" => "Full".to_string(),
+                other => other.to_string(),
+            }),
+        };
+        let capture_color = match (color_space, color_range) {
+            (Some(space), Some(range)) => Some(format!("{space} {range}")),
+            (Some(space), None) => Some(space),
+            (None, Some(range)) => Some(range),
+            (None, None) => None,
+        };
+        let video = self.client.request("GetVideoSettings", json!({}))?;
+        let stats = self.client.request("GetStats", json!({}))?;
+        let stream = self.client.request("GetStreamStatus", json!({})).ok();
+        let recording = self.client.request("GetRecordStatus", json!({})).ok();
+
+        let stream_active = stream
+            .as_ref()
+            .is_some_and(|value| value["outputActive"] == true);
+        let record_active = recording
+            .as_ref()
+            .is_some_and(|value| value["outputActive"] == true);
+        let (output_kind, output_bytes) = if stream_active {
+            (
+                Some("Phát".to_string()),
+                stream
+                    .as_ref()
+                    .and_then(|value| value["outputBytes"].as_u64()),
+            )
+        } else if record_active {
+            (
+                Some("Ghi".to_string()),
+                recording
+                    .as_ref()
+                    .and_then(|value| value["outputBytes"].as_u64()),
+            )
+        } else {
+            (None, None)
+        };
+        let now = Instant::now();
+        let bitrate_mbps = match (&output_kind, output_bytes, &self.previous_output) {
+            (Some(kind), Some(bytes), Some((before, previous_kind, previous_bytes)))
+                if kind == previous_kind && bytes >= *previous_bytes =>
+            {
+                let elapsed = now.duration_since(*before).as_secs_f64();
+                (elapsed > 0.0)
+                    .then_some((bytes - previous_bytes) as f64 * 8.0 / elapsed / 1_000_000.0)
+            }
+            _ => None,
+        };
+        self.previous_output = output_kind
+            .as_ref()
+            .zip(output_bytes)
+            .map(|(kind, bytes)| (now, kind.clone(), bytes));
+
+        let render_total = stats["renderTotalFrames"].as_u64().unwrap_or(0);
+        let render_skipped = stats["renderSkippedFrames"].as_u64().unwrap_or(0);
+        let output_total = stats["outputTotalFrames"].as_u64().unwrap_or(0);
+        let output_skipped = stats["outputSkippedFrames"].as_u64().unwrap_or(0);
+        let rates = self.previous_frames.map(
+            |(old_render, old_render_skip, old_output, old_output_skip)| {
+                (
+                    drop_percent(
+                        render_skipped.saturating_sub(old_render_skip),
+                        render_total.saturating_sub(old_render),
+                    ),
+                    drop_percent(
+                        output_skipped.saturating_sub(old_output_skip),
+                        output_total.saturating_sub(old_output),
+                    ),
+                )
+            },
+        );
+        self.previous_frames = Some((render_total, render_skipped, output_total, output_skipped));
+        let dimension = |width: &Value, height: &Value| {
+            Some(format!("{} × {}", width.as_u64()?, height.as_u64()?))
+        };
+        let fps_numerator = video["fpsNumerator"].as_u64().unwrap_or(0);
+        let fps_denominator = video["fpsDenominator"].as_u64().unwrap_or(0);
+        let configured_fps = (fps_numerator > 0 && fps_denominator > 0)
+            .then_some(fps_numerator as f64 / fps_denominator as f64);
+        let cpu = stats["cpuUsage"].as_f64();
+        let memory = stats["memoryUsage"].as_f64();
+        let capture_buffering = match settings["buffering"].as_i64() {
+            Some(0) => Some("đệm tự động".to_string()),
+            Some(1) => Some("đệm bật".to_string()),
+            Some(2) => Some("đệm tắt".to_string()),
+            _ => None,
+        };
+        Ok(RuntimeStats {
+            capture_resolution: resolution,
+            capture_fps,
+            capture_format: format,
+            capture_color,
+            capture_buffering,
+            active_fps: stats["activeFps"].as_f64(),
+            canvas_resolution: dimension(&video["baseWidth"], &video["baseHeight"]),
+            output_resolution: dimension(&video["outputWidth"], &video["outputHeight"]),
+            configured_fps,
+            render_drop_percent: rates.and_then(|value| value.0),
+            output_drop_percent: rates.and_then(|value| value.1),
+            cpu_percent: cpu.filter(|value| value.is_finite()),
+            memory_mb: memory.filter(|value| value.is_finite()),
+            bitrate_mbps,
+            output_kind,
+            ..Default::default()
+        })
+    }
+}
+
+fn drop_percent(skipped: u64, total: u64) -> Option<f64> {
+    (total > 0).then_some(skipped as f64 * 100.0 / total as f64)
+}
+
+enum MetricsCommand {
+    Active(bool),
+    Stop,
+}
+pub struct MetricsSampler {
+    source: String,
+    commands: mpsc::Sender<MetricsCommand>,
+    snapshots: mpsc::Receiver<RuntimeStats>,
+    worker: Option<JoinHandle<()>>,
+    active: bool,
+}
+impl MetricsSampler {
+    pub fn start(source: String) -> Result<Self, String> {
+        let (commands, incoming) = mpsc::channel();
+        let (outgoing, snapshots) = mpsc::sync_channel(1);
+        let worker_source = source.clone();
+        let worker = thread::Builder::new()
+            .name("Số liệu OBS".into())
+            .spawn(move || {
+                let mut active = false;
+                let mut client: Option<RuntimeClient> = None;
+                loop {
+                    let command = if active {
+                        incoming.recv_timeout(Duration::from_secs(1))
+                    } else {
+                        incoming
+                            .recv()
+                            .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+                    };
+                    match command {
+                        Ok(MetricsCommand::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            break
+                        }
+                        Ok(MetricsCommand::Active(value)) => {
+                            active = value;
+                            if !active {
+                                client = None;
+                                continue;
+                            }
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    }
+                    if !active {
+                        continue;
+                    }
+                    if client.is_none() {
+                        match RuntimeClient::connect(worker_source.clone()) {
+                            Ok(value) => client = Some(value),
+                            Err(error) => {
+                                let _ = outgoing.try_send(RuntimeStats {
+                                    error: Some(error),
+                                    ..Default::default()
+                                });
+                                continue;
+                            }
+                        }
+                    }
+                    let result = client.as_mut().expect("runtime client initialized").poll();
+                    let snapshot = match result {
+                        Ok(value) => value,
+                        Err(error) => {
+                            client = None;
+                            RuntimeStats {
+                                error: Some(error),
+                                ..Default::default()
+                            }
+                        }
+                    };
+                    let _ = outgoing.try_send(snapshot);
+                }
+            })
+            .map_err(|error| format!("Không tạo được luồng đọc số liệu OBS: {error}"))?;
+        Ok(Self {
+            source,
+            commands,
+            snapshots,
+            worker: Some(worker),
+            active: false,
+        })
+    }
+
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    pub fn set_active(&mut self, active: bool) {
+        if self.active != active {
+            self.active = active;
+            let _ = self.commands.send(MetricsCommand::Active(active));
+        }
+    }
+
+    pub fn latest(&self) -> Option<RuntimeStats> {
+        self.snapshots.try_iter().last()
+    }
+}
+impl Drop for MetricsSampler {
+    fn drop(&mut self) {
+        let _ = self.commands.send(MetricsCommand::Stop);
+        self.worker.take();
+    }
+}
 fn authentication(password: &str, salt: &str, challenge: &str) -> String {
     let secret = STANDARD.encode(Sha256::digest(format!("{password}{salt}")));
     STANDARD.encode(Sha256::digest(format!("{secret}{challenge}")))
@@ -445,39 +830,6 @@ fn configure_capture(
         return Err(error);
     }
     Ok(())
-}
-
-pub fn capture_info(source: &str) -> Result<String, String> {
-    let path = root()?.join("plugin_config/obs-websocket/config.json");
-    let config: Value = serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-    let client = Client::connect(config["server_port"].as_u64().unwrap_or(4455) as u16)?;
-    client.identify(config["server_password"].as_str().unwrap_or(""))?;
-    let list = client.request("GetInputList", json!({"inputKind":"dshow_input"}))?;
-    let inputs = list["inputs"].as_array().ok_or("Chưa có nguồn capture")?;
-    let selected = if source.is_empty() {
-        if inputs.len() != 1 {
-            return Err("Chọn nguồn OBS để đọc cấu hình".into());
-        }
-        inputs[0]["inputName"]
-            .as_str()
-            .ok_or("Nguồn không hợp lệ")?
-    } else {
-        source
-    };
-    let result = client.request("GetInputSettings", json!({"inputName":selected}))?;
-    let settings = &result["inputSettings"];
-    let resolution = settings["resolution"]
-        .as_str()
-        .unwrap_or("Tự động")
-        .replace('x', " × ");
-    let interval = settings["frame_interval"].as_i64().unwrap_or(0);
-    let fps = if interval > 0 {
-        format!("{:.0} fps", 10_000_000.0 / interval as f64)
-    } else {
-        "FPS tự động".into()
-    };
-    Ok(format!("OBS đang đặt: {resolution} · {fps}"))
 }
 
 pub fn preview(

@@ -1267,3 +1267,75 @@ task (removed after completion). PowerShell5.1's process exit-code handling in t
 deployment wrapper was corrected to Start-Process -Wait; UI itself had already
 reported successful smoke. New startup/hidden options remain off on both machines;
 no video/audio worker is started by this update. No Computer Use was used.
+
+## Live image pipeline metrics — 0.5.23
+
+The gaming role increments a counter only after a successful D3D swap-chain
+Present, then publishes its measured rate over a one-second window alongside
+the selected target FPS and source/output dimensions. This measures Mirror's
+HDMI display presents, not whether every frame was accepted by the physical
+capture card. HDMI video is a raw display signal here, so there is no encoded
+HDMI bitrate to report.
+
+The streaming role reuses the configured OBS WebSocket while Hình ảnh is open.
+Its background sampler polls once per second for the selected DirectShow
+source's requested resolution, frame interval, pixel format, color space/range
+and buffering, plus OBS's active render FPS, render/output skipped-frame ratios,
+base/output resolutions, CPU and memory. OBS's own memory counter is in MB and
+is labelled in those units. The source frame interval is labelled
+“đặt”: OBS exposes the requested capture mode through this path, not a reliable
+measured USB ingress rate. OBS's active FPS is the OBS render rate. The bitrate
+is derived from OBS output-byte deltas only while streaming or recording; when
+idle the UI says so instead of presenting a configured encoder target as a
+measured rate. The local Mirror resource line remains process-specific, and no
+metrics are sent over LAN. Sampling blocks while the app is hidden or another
+page is open. The OBS WebSocket statistics request does not provide OBS GPU
+utilization, so its GPU is not inferred from the Mirror process counter.
+
+Quick image presets now select distinct paths: Nhẹ uses point sampling,
+Cân bằng uses hardware bilinear sampling, and Tăng nét uses bilinear plus four
+neighbor samples in the pixel shader. Resolution has the largest predictable
+pixel-work impact: 1280×720 is 44.4% of 1920×1080's pixels at the same FPS;
+60 FPS schedules about twice as many frame updates as 30 FPS. Resolution also
+changes surface memory; FPS mostly changes throughput and work rate. The point
+filter's lower sampling cost is small on a 1:1 1080p path, while it can look
+rougher during scaling. Tone mapping remains a per-pixel GPU operation. These
+are workload relationships from the pipeline, not a measured game-FPS gain.
+
+For this HDR gaming display → SDR capture-card path, try 720p60 first if the
+laptop preview stutters and the card actually offers that input mode; it keeps
+motion cadence while reducing pixel work. Use 1080p60 if OBS's active FPS stays
+near target and its render-skip ratio remains low. Use 1080p30 when detail matters
+more than motion. OBS capture buffering can smooth an uneven device feed at the
+cost of added delay. First separate OBS rendering skips from source/USB capture
+stalls in OBS Stats; then test the card on a direct USB 3 port without a hub. The
+exact card/controller link speed has not been measured on these machines.
+
+For color, the card is SDR-only, so HDR highlights must be mapped into SDR before
+the card receives them. A washed or silver look can also come from a mismatch in
+Rec.709 color space or limited/full range. Keep the capture source on its device
+default/Rec.709 range until the card's expected range is known; forcing Full can
+crush blacks or clip whites. The new source line exposes OBS's selected format
+and color settings for diagnosis, but no automatic saturation or tone-map change
+was made without a live reference image.
+
+Research references: OBS's [video capture source guide](https://obsproject.com/kb/video-capture-sources/)
+documents supported device modes and buffering; its [HDR capture guide](https://obsproject.com/kb/video-capture-devices-with-hdr-support)
+notes the 10-bit capture requirement for HDR; the [OBS WebSocket protocol](https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md)
+defines render stats, video settings and output byte counters. OBS community
+[status-indicator guidance](https://obsproject.com/forum/resources/status-indicators-and-what-they-mean.957/)
+distinguishes rendering skips from output/network issues. Other capture-card
+vendors report washed HDR-to-SDR output and USB-port stutter as common diagnoses;
+these are useful checks, not proof of the generic HD TO USB card's exact fault:
+[AVerMedia color guidance](https://www.avermedia.com/za/support/faq/AY5VY7vg),
+[Elgato USB 3 guidance](https://help.elgato.com/hc/en-us/articles/360036243851-Elgato-Game-Capture-HD60-S-OBS-Studio-Setup).
+
+Focused verification: Rust formatting check and `git diff --check` passed; the
+0.5.23 GNU Release build passed in 25.49 seconds. The executable is 1,625,088
+bytes with SHA256
+`5BB55211104EE5E802ED00CADAC9711E56885AE54CFC2F10C33622B5560AF17D`. Hidden
+runtime status on both PCs reports 0.5.23 and no UI error; laptop reports its
+embedded OBS preview alive. These checks did not open the UI, capture a visual
+color reference, measure game FPS, or run an active stream/recording, so hardware
+smoothness, color preference and live bitrate display remain owner/workload
+acceptance items.

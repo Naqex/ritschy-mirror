@@ -1,18 +1,27 @@
 # Project status — Naqex Mirror
 
-Updated: 2026-12-11. Owner approved executing the Rust/D3D11/WASAPI dual-PC
+Updated: 2026-12-12. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN. After the PC upgrade,
 capture card and Dell now use separate outputs; the old passthrough constraint
 no longer applies. Current main selection is HDR display3 → SDR HD TO USB
 display2. The capture card's Windows display/audio endpoints disappeared and
-reappeared during the latest checks. Gaming and streaming PCs now run 0.5.19.
-No Computer Use.
+reappeared during the latest checks. Both PCs now run 0.5.23 hidden; no UI errors
+were reported, and the laptop's embedded OBS preview is alive. No Computer Use.
 
-The current native source version is 0.5.19. The executable embeds the upstream
+The current native source version is 0.5.23. The executable embeds the upstream
 multi-size icon and product/version metadata; window/taskbar/tray icons share that
 artwork at the current DPI. Desktop/Start Menu shortcuts reference the app icon,
 and the portable kit includes ICO/PNG artwork. Deployment and resource checks
 ran in background with the app kept hidden.
+
+Version 0.5.23 adds live pipeline metrics. The gaming PC counts successful HDMI
+window presents each second. On the streaming PC, opening Hình ảnh starts a
+one-second sampler over the existing OBS WebSocket; it reports configured card
+mode, OBS render FPS/drop percentages, canvas/output resolution, OBS CPU/RAM and
+encoded bitrate only while streaming or recording. Sampling pauses while the app
+is hidden or another page is open. See the implementation evidence for the
+distinction between configured and measured rates and the remaining hardware
+acceptance limits.
 
 The 0.5.18 audio selector refreshes Windows playback endpoints when opened and
 before starting HDMI or LAN audio, and explains when the saved endpoint is
@@ -21,7 +30,7 @@ when another HDMI output exists, and re-enables/redraws the two gain sliders on
 the audio page and after endpoint refresh. This avoids implying that a different
 display's NVIDIA audio output is the capture-card output.
 
-Both PCs now run 0.5.19 hidden. The gaming PC's latest inventory again lists
+At the 0.5.19 check, both PCs ran hidden. The gaming PC's latest inventory again lists
 `HD TO USB` display and audio; the saved HDMI selector resolves to that endpoint,
 while USB speakers remain the local listening output. Windows had reported the
 endpoint absent earlier in this repair, so the intermittent enumeration remains
@@ -32,7 +41,7 @@ is a capture input, not another playback speaker.
 
 Version 0.5.19 Release build and formatting checks passed. The configured bridge
 diagnostic returned a specific unavailable-device message during the earlier
-endpoint outage. Latest runtime snapshots confirm both versions, hidden windows,
+endpoint outage. The 0.5.19 runtime snapshots confirmed both versions, hidden windows,
 no UI errors, and the restored capture-card selection. The audio bridge remains
 stopped; no new audible loopback check was run.
 

@@ -89,6 +89,7 @@ const OBS_DETAILS: usize = 154;
 const OUTPUT_RESOLUTION: usize = 155;
 const PROFILE: usize = 156;
 const PROFILE_NAME: usize = 157;
+const OBS_METRICS: usize = 158;
 const PROFILE_SAVE: usize = 220;
 const PROFILE_APPLY: usize = 221;
 const PROFILE_DELETE: usize = 222;
@@ -357,8 +358,8 @@ struct State {
     restore_check: Instant,
     obs_task: Option<std::thread::JoinHandle<Result<obs::PreviewResult, String>>>,
     preview: Option<obs::EmbeddedPreview>,
-    obs_info_task: Option<std::thread::JoinHandle<Result<String, String>>>,
-    obs_info_dirty: bool,
+    obs_metrics: Option<obs::MetricsSampler>,
+    obs_metrics_snapshot: obs::RuntimeStats,
     edges: Option<edges::Job>,
     edge_attempted: String,
     usage: Option<usage::Sampler>,
@@ -469,7 +470,7 @@ fn secondary_video_bounds(id: usize, width: i32, height: i32, wide: bool) -> Opt
         (width, 0, quality, quality + 12, width - quality - 12, 54)
     };
     let toolbar = if wide { 64 } else { 116 };
-    let top = if wide { 112 } else { 192 };
+    let top = if wide { 144 } else { 232 };
     Some(match id {
         OBS_SOURCE_LABEL => [0, 0, source_width, 22],
         OBS_SOURCE => [0, 24, source_width, 30],
@@ -480,6 +481,8 @@ fn secondary_video_bounds(id: usize, width: i32, height: i32, wide: bool) -> Opt
         PREVIEW => [0, toolbar, 164, 36],
         OBS_DETAILS if wide => [176, toolbar + 7, (width - 176).max(90), 26],
         OBS_DETAILS => [0, toolbar + 44, width, 26],
+        OBS_METRICS if wide => [0, toolbar + 34, width, 42],
+        OBS_METRICS => [0, toolbar + 70, width, 42],
         PREVIEW_HOST => [0, top, width, (height - top).max(96)],
         _ => return None,
     })
@@ -639,7 +642,6 @@ impl State {
             || self.bridge.is_some()
             || self.network.is_some()
             || self.obs_task.is_some()
-            || self.obs_info_task.is_some()
             || self.edges.is_some()
     }
     fn visible(&self, item: &Item) -> bool {
@@ -1518,6 +1520,17 @@ impl State {
             Font::Body,
         )?;
         self.item(
+            OBS_METRICS,
+            Some(Page::Video),
+            Visibility::Secondary,
+            w!("STATIC"),
+            "Đang chờ số liệu OBS…",
+            WINDOW_STYLE(0),
+            [0, 234, 792, 42],
+            true,
+            Font::Body,
+        )?;
+        self.item(
             PREVIEW_HOST,
             Some(Page::Video),
             Visibility::Secondary,
@@ -2235,7 +2248,6 @@ impl State {
         self.display_choices();
         self.refresh_audio_apps()?;
         self.output_resolution_choices();
-        self.obs_info_dirty = true;
         self.obs_sources = obs::sources();
         self.obs_source_choices();
         self.source_windows();
@@ -2743,9 +2755,6 @@ impl State {
     }
     fn set_page(&mut self, page: Page) {
         self.page = page;
-        if page == Page::Video && self.config.role == Role::Secondary {
-            self.obs_info_dirty = true;
-        }
         self.scroll = 0;
         self.layout();
         if page == Page::Audio {
@@ -2938,7 +2947,12 @@ impl State {
             let preset = index(self.hwnd, PRESET).unwrap_or(3);
             if preset < 3 {
                 self.config.image.preset = ["economy", "balanced", "quality"][preset].into();
-                self.config.image.filter = if preset == 2 { "sharp" } else { "linear" }.into();
+                self.config.image.filter = match preset {
+                    0 => "point",
+                    2 => "sharp",
+                    _ => "linear",
+                }
+                .into();
                 self.config.image.sharpness = if preset == 2 { 0.25 } else { 0.0 };
                 self.config.image.vsync = true;
                 self.write_image_controls();
@@ -2976,7 +2990,8 @@ impl State {
                 select(self.hwnd, PRESET, 3);
             }
             if id == OBS_SOURCE {
-                self.obs_info_dirty = true;
+                self.obs_metrics.take();
+                self.obs_metrics_snapshot = obs::RuntimeStats::default();
             }
             if matches!(id, DISPLAY | WINDOW) && picked(self.hwnd, id).is_none() {
                 self.config.source_monitor_id.clear();
@@ -3643,10 +3658,20 @@ impl State {
             .map(|(w, h)| format!("{w} × {h} SDR"))
             .or_else(|| target.map(|d| format!("{} × {} SDR", d.width, d.height)))
             .unwrap_or_else(|| "Chưa chọn HDMI".into());
+        let live_fps = self
+            .video
+            .as_ref()
+            .map(|job| {
+                use std::sync::atomic::Ordering::Relaxed;
+                job.video_stats.output_fps_milli.load(Relaxed) as f64 / 1000.0
+            })
+            .filter(|fps| *fps > 0.0)
+            .map(|fps| format!("FPS thực {fps:.1}/{}", self.config.fps))
+            .unwrap_or_else(|| format!("FPS đặt {}", self.config.fps));
         set_text(
             self.hwnd,
             VIDEO_DETAILS,
-            &format!("Nguồn {source_size} → HDMI {output_size}"),
+            &format!("Nguồn {source_size} → HDMI {output_size} · {live_fps} · không nén"),
         );
         let any = self.busy();
         for (id, enabled) in [
@@ -3780,6 +3805,37 @@ impl State {
                     self.usage_snapshot = snapshot;
                 }
             }
+            let metrics_active =
+                active && self.config.role == Role::Secondary && self.page == Page::Video;
+            if metrics_active && self.config.obs_source.is_empty() {
+                self.obs_metrics.take();
+                self.obs_metrics_snapshot = obs::RuntimeStats {
+                    error: Some("Chọn nguồn capture OBS".into()),
+                    ..Default::default()
+                };
+            } else if metrics_active
+                && self
+                    .obs_metrics
+                    .as_ref()
+                    .is_none_or(|sampler| sampler.source() != self.config.obs_source)
+            {
+                self.obs_metrics.take();
+                match obs::MetricsSampler::start(self.config.obs_source.clone()) {
+                    Ok(sampler) => self.obs_metrics = Some(sampler),
+                    Err(error) => {
+                        self.obs_metrics_snapshot = obs::RuntimeStats {
+                            error: Some(error),
+                            ..Default::default()
+                        }
+                    }
+                }
+            }
+            if let Some(sampler) = self.obs_metrics.as_mut() {
+                sampler.set_active(metrics_active && !self.config.obs_source.is_empty());
+                if let Some(snapshot) = sampler.latest() {
+                    self.obs_metrics_snapshot = snapshot;
+                }
+            }
         }
         if self
             .preview
@@ -3826,7 +3882,6 @@ impl State {
                             ) {
                                 Ok(preview) => {
                                     self.preview = Some(preview);
-                                    self.obs_info_dirty = true;
                                     self.note = result.note;
                                     if self.config.obs_fullscreen {
                                         unsafe {
@@ -3844,31 +3899,12 @@ impl State {
                 }
             }
         }
-        if self
-            .obs_info_task
-            .as_ref()
-            .is_some_and(|task| task.is_finished())
-        {
-            if let Some(task) = self.obs_info_task.take() {
-                let label = match task.join() {
-                    Ok(Ok(value)) => value,
-                    _ => "Chưa đọc được cấu hình OBS · mở OBS rồi chọn lại trang Hình ảnh".into(),
-                };
-                set_text(self.hwnd, OBS_DETAILS, &label);
-            }
-        }
-        if !self.smoke
-            && !self.closing
-            && self.config.role == Role::Secondary
-            && self.page == Page::Video
-            && self.obs_info_dirty
-            && self.obs_info_task.is_none()
-            && self.obs_task.is_none()
-        {
-            self.obs_info_dirty = false;
-            let source = self.config.obs_source.clone();
-            self.obs_info_task = Some(std::thread::spawn(move || obs::capture_info(&source)));
-        }
+        set_text(
+            self.hwnd,
+            OBS_DETAILS,
+            &self.obs_metrics_snapshot.capture_details(),
+        );
+        set_text(self.hwnd, OBS_METRICS, &self.obs_metrics_snapshot.summary());
         if self.edges.as_ref().is_some_and(|e| e.finished()) {
             if let Some(edge) = self.edges.take() {
                 if let Err(error) = edge.finish() {
@@ -4796,6 +4832,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                     })).collect::<Vec<_>>(),
                     "ui": {"page":state.page.title(), "audio":text(state.hwnd, AUDIO_STATS),
                         "video":text(state.hwnd, VIDEO_DETAILS), "capture":text(state.hwnd, OBS_DETAILS),
+                        "obs_metrics":text(state.hwnd, OBS_METRICS),
                         "status":state.status_text(), "has_error":state.error.is_some(),
                         "error":state.error,
                         "hdmi_output":text(state.hwnd, HDMI), "listening_output":text(state.hwnd, LISTEN),
@@ -4809,8 +4846,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                         let stats = &job.video_stats;
                         serde_json::json!({"presented":stats.presented.load(Relaxed),
                             "width":stats.output_width.load(Relaxed), "height":stats.output_height.load(Relaxed),
+                            "fps":stats.output_fps_milli.load(Relaxed) as f64 / 1000.0,
                             "stopping":job.is_stopping(), "failed":job.failure().is_some()})
                     }),
+                    "obs_metrics":state.obs_metrics_snapshot,
                     "network":state.network.as_ref().map(Job::audio_snapshot),
                     "hdmi":state.bridge.as_ref().map(Job::audio_snapshot)
                 });
@@ -5066,8 +5105,8 @@ pub fn run(path: PathBuf, smoke: bool, force_show: bool, show_event: HANDLE) -> 
         restore_check: Instant::now() - Duration::from_secs(3),
         obs_task: None,
         preview: None,
-        obs_info_task: None,
-        obs_info_dirty: true,
+        obs_metrics: None,
+        obs_metrics_snapshot: obs::RuntimeStats::default(),
         edges: None,
         edge_attempted: String::new(),
         usage: None,
