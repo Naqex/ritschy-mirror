@@ -3344,6 +3344,32 @@ impl State {
             );
         }
     }
+    fn status_text(&self) -> String {
+        let missing = self.waiting_sources();
+        if self.closing {
+            "Đang dừng ứng dụng…".into()
+        } else if self.error.is_some() {
+            "Có lỗi cần kiểm tra".into()
+        } else if !missing.is_empty() {
+            format!("Chờ: {} · chọn lại thiết bị", missing.join(", "))
+        } else if !self.note.is_empty() {
+            self.note.clone()
+        } else {
+            let active = [
+                (self.video.is_some(), "Hình ảnh"),
+                (self.bridge.is_some(), "HDMI"),
+                (self.network.is_some(), "Âm thanh LAN"),
+            ]
+            .into_iter()
+            .filter_map(|(on, label)| on.then_some(label))
+            .collect::<Vec<_>>();
+            if active.is_empty() {
+                "Sẵn sàng".into()
+            } else {
+                active.join(" · ")
+            }
+        }
+    }
     fn update_controls(&self) {
         set_text(
             self.hwnd,
@@ -3509,31 +3535,7 @@ impl State {
                 let _ = EnableWindow(control(self.hwnd, id), enabled && !self.closing);
             }
         }
-        let missing = self.waiting_sources();
-        let status = if self.closing {
-            "Đang dừng ứng dụng…".into()
-        } else if self.error.is_some() {
-            "Có lỗi cần kiểm tra".into()
-        } else if !missing.is_empty() {
-            format!("Chờ: {} · chọn lại thiết bị", missing.join(", "))
-        } else if !self.note.is_empty() {
-            self.note.clone()
-        } else {
-            let active = [
-                (self.video.is_some(), "Hình ảnh"),
-                (self.bridge.is_some(), "HDMI"),
-                (self.network.is_some(), "Âm thanh LAN"),
-            ]
-            .into_iter()
-            .filter_map(|(on, label)| on.then_some(label))
-            .collect::<Vec<_>>();
-            if active.is_empty() {
-                "Sẵn sàng".into()
-            } else {
-                active.join(" · ")
-            }
-        };
-        set_text(self.hwnd, STATUS, &status);
+        set_text(self.hwnd, STATUS, &self.status_text());
     }
     fn hide(&self) -> Result<(), String> {
         if !self.tray_added {
@@ -4649,7 +4651,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                     })).collect::<Vec<_>>(),
                     "ui": {"page":state.page.title(), "audio":text(state.hwnd, AUDIO_STATS),
                         "video":text(state.hwnd, VIDEO_DETAILS), "capture":text(state.hwnd, OBS_DETAILS),
-                        "status":text(state.hwnd, STATUS), "has_error":state.error.is_some(),
+                        "status":state.status_text(), "has_error":state.error.is_some(),
                         "error":state.error,
                         "hdmi_output":text(state.hwnd, HDMI), "listening_output":text(state.hwnd, LISTEN),
                         "usage":text(state.hwnd,USAGE),
