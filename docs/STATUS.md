@@ -4,27 +4,37 @@ Updated: 2026-12-11. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN. After the PC upgrade,
 capture card and Dell now use separate outputs; the old passthrough constraint
 no longer applies. Current main selection is HDR display3 → SDR HD TO USB
-display2. Gaming PC now runs 0.5.18; streaming PC was last deployed with 0.5.12.
+display2. The capture card's Windows display/audio endpoints disappeared and
+reappeared during the latest checks. Gaming and streaming PCs now run 0.5.19.
 No Computer Use.
 
-The current native source version is 0.5.18. The executable embeds the upstream
+The current native source version is 0.5.19. The executable embeds the upstream
 multi-size icon and product/version metadata; window/taskbar/tray icons share that
 artwork at the current DPI. Desktop/Start Menu shortcuts reference the app icon,
 and the portable kit includes ICO/PNG artwork. Deployment and resource checks
 ran in background with the app kept hidden.
 
 The 0.5.18 audio selector refreshes Windows playback endpoints when opened and
-before starting HDMI or LAN audio. A saved capture-card output missing from the
-active Windows inventory now gets an explicit unavailable-device message. The
-HDMI endpoint was absent during the original error reproduction. It has since
-reappeared in Windows inventory, and the saved gaming-PC selection was
-refreshed to `HD TO USB (NVIDIA High Definition Audio)`; USB speakers remain the
-separate listening output.
-Focused verification passed: formatting, the audio-selection regression check,
-and the Release build. With the endpoint absent, the configured bridge
-diagnostic returned the specific missing-device message. The endpoint is now
-visible again; a runtime snapshot confirms the saved HDMI selector, no UI error,
-and `window_visible=false`. The HDMI bridge itself remains stopped.
+before starting HDMI or LAN audio, and explains when the saved endpoint is
+missing. Version 0.5.19 keeps that refresh, shows a missing-device label even
+when another HDMI output exists, and re-enables/redraws the two gain sliders on
+the audio page and after endpoint refresh. This avoids implying that a different
+display's NVIDIA audio output is the capture-card output.
+
+Both PCs now run 0.5.19 hidden. The gaming PC's latest inventory again lists
+`HD TO USB` display and audio; the saved HDMI selector resolves to that endpoint,
+while USB speakers remain the local listening output. Windows had reported the
+endpoint absent earlier in this repair, so the intermittent enumeration remains
+the hardware-side cause to watch. The laptop status confirms hidden mode, the
+embedded OBS preview alive, and present `USB3 Video` / `USB3 Digital Audio`
+capture devices. Its playback-output list shows Realtek only; the USB3 audio pin
+is a capture input, not another playback speaker.
+
+Version 0.5.19 Release build and formatting checks passed. The configured bridge
+diagnostic returned a specific unavailable-device message during the earlier
+endpoint outage. Latest runtime snapshots confirm both versions, hidden windows,
+no UI errors, and the restored capture-card selection. The audio bridge remains
+stopped; no new audible loopback check was run.
 
 The 0.5.17 status snapshot derives its active/ready text from worker state, so a
 hidden app no longer reports "Sẵn sàng" while a video or audio worker is running.

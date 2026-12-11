@@ -401,6 +401,15 @@ fn refreshed_audio_choice(
         device.id.clone()
     }
 }
+fn hdmi_prompt(selected: &str, selected_available: bool, has_options: bool) -> &'static str {
+    if !selected.is_empty() && !selected_available {
+        "Đầu ra HDMI đã lưu chưa xuất hiện trong Windows"
+    } else if has_options {
+        "Chọn đầu ra capture HDMI / DisplayPort"
+    } else {
+        "Windows chưa nhận đầu ra HDMI / DisplayPort"
+    }
+}
 #[cfg(test)]
 mod audio_choice_tests {
     use super::*;
@@ -2257,6 +2266,7 @@ impl State {
         self.config.listening_device = listening;
         self.devices = devices;
         self.audio_device_choices();
+        self.refresh_audio_gains();
         if changed {
             self.schedule_save();
         }
@@ -2446,7 +2456,13 @@ impl State {
         choices(
             self.hwnd,
             HDMI,
-            "Chọn đầu ra capture HDMI / DisplayPort",
+            hdmi_prompt(
+                &self.config.hdmi_device,
+                self.hdmi_rows
+                    .iter()
+                    .any(|i| self.devices[*i].id == self.config.hdmi_device),
+                !self.hdmi_rows.is_empty(),
+            ),
             &labels,
             self.hdmi_rows
                 .iter()
@@ -2732,6 +2748,9 @@ impl State {
         }
         self.scroll = 0;
         self.layout();
+        if page == Page::Audio {
+            self.refresh_audio_gains();
+        }
         unsafe {
             let _ = SetFocus(control(self.hwnd, TAB_FIRST + self.page as usize));
         }
@@ -3124,6 +3143,16 @@ impl State {
         }
         if let Some(job) = &self.network {
             job.set_gain(received);
+        }
+    }
+    fn refresh_audio_gains(&self) {
+        unsafe {
+            for id in [GAME_GAIN, RETURN_GAIN] {
+                let slider = control(self.hwnd, id);
+                let _ = EnableWindow(slider, !self.closing);
+                let _ = InvalidateRect(slider, None, false);
+                let _ = UpdateWindow(slider);
+            }
         }
     }
     fn secondary_audio_y(&self, id: usize) -> i32 {
@@ -3644,6 +3673,8 @@ impl State {
             (JITTER, self.network.is_none()),
             (TAB_FIRST, true),
             (PREVIEW, self.obs_task.is_none()),
+            (GAME_GAIN, true),
+            (RETURN_GAIN, true),
         ] {
             unsafe {
                 let _ = EnableWindow(control(self.hwnd, id), enabled && !self.closing);
