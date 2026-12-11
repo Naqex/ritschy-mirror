@@ -16,14 +16,15 @@ ran in background with the app kept hidden.
 The 0.5.18 audio selector refreshes Windows playback endpoints when opened and
 before starting HDMI or LAN audio. A saved capture-card output missing from the
 active Windows inventory now gets an explicit unavailable-device message. The
-current gaming-PC inventory does not expose that HDMI endpoint, so HDMI audio
-cannot start until Windows detects it again; the app does not substitute USB
-speakers.
+HDMI endpoint was absent during the original error reproduction. It has since
+reappeared in Windows inventory, and the saved gaming-PC selection was
+refreshed to `HD TO USB (NVIDIA High Definition Audio)`; USB speakers remain the
+separate listening output.
 Focused verification passed: formatting, the audio-selection regression check,
-and the Release build. The configured bridge diagnostic returns the specific
-missing-endpoint message. Version 0.5.18 is running hidden on the gaming PC;
-the runtime snapshot reports `window_visible=false` and the saved HDMI selector
-shows its placeholder while Windows has no active HDMI audio endpoint.
+and the Release build. With the endpoint absent, the configured bridge
+diagnostic returned the specific missing-device message. The endpoint is now
+visible again; a runtime snapshot confirms the saved HDMI selector, no UI error,
+and `window_visible=false`. The HDMI bridge itself remains stopped.
 
 The 0.5.17 status snapshot derives its active/ready text from worker state, so a
 hidden app no longer reports "Sẵn sàng" while a video or audio worker is running.
