@@ -1,17 +1,29 @@
 # Project status — Naqex Mirror
 
-Updated: 2026-12-08. Owner approved executing the Rust/D3D11/WASAPI dual-PC
+Updated: 2026-12-11. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN. After the PC upgrade,
 capture card and Dell now use separate outputs; the old passthrough constraint
 no longer applies. Current main selection is HDR display3 → SDR HD TO USB
-display2. Gaming PC now runs 0.5.17; streaming PC was last deployed with 0.5.12.
+display2. Gaming PC now runs 0.5.18; streaming PC was last deployed with 0.5.12.
 No Computer Use.
 
-The current native source version is 0.5.17. The executable embeds the upstream
+The current native source version is 0.5.18. The executable embeds the upstream
 multi-size icon and product/version metadata; window/taskbar/tray icons share that
 artwork at the current DPI. Desktop/Start Menu shortcuts reference the app icon,
 and the portable kit includes ICO/PNG artwork. Deployment and resource checks
 ran in background with the app kept hidden.
+
+The 0.5.18 audio selector refreshes Windows playback endpoints when opened and
+before starting HDMI or LAN audio. A saved capture-card output missing from the
+active Windows inventory now gets an explicit unavailable-device message. The
+current gaming-PC inventory does not expose that HDMI endpoint, so HDMI audio
+cannot start until Windows detects it again; the app does not substitute USB
+speakers.
+Focused verification passed: formatting, the audio-selection regression check,
+and the Release build. The configured bridge diagnostic returns the specific
+missing-endpoint message. Version 0.5.18 is running hidden on the gaming PC;
+the runtime snapshot reports `window_visible=false` and the saved HDMI selector
+shows its placeholder while Windows has no active HDMI audio endpoint.
 
 The 0.5.17 status snapshot derives its active/ready text from worker state, so a
 hidden app no longer reports "Sẵn sàng" while a video or audio worker is running.

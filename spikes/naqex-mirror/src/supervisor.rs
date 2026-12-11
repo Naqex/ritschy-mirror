@@ -130,18 +130,30 @@ impl Job {
         if config.role != Role::Gaming {
             return Err("Chuyển sang vai trò PC chính để gửi tiếng HDMI.".into());
         }
+        let devices = audio::list_devices()?;
+        let Some(hdmi) = devices
+            .iter()
+            .find(|device| device.id == config.hdmi_device)
+        else {
+            return Err(
+                if config.hdmi_device.is_empty()
+                    && devices.iter().any(|device| device.is_display_audio)
+                {
+                    "Chọn đầu ra HDMI / DisplayPort của capture card trong danh sách.".into()
+                } else if config.hdmi_device.is_empty() {
+                    "Windows chưa nhận đầu ra âm thanh HDMI / DisplayPort. Kiểm tra kết nối capture card và HDMI, rồi bấm Làm mới.".into()
+                } else {
+                    "Đầu ra HDMI đã lưu hiện không xuất hiện trong Windows. Bấm Làm mới rồi chọn lại; nếu chưa thấy, kiểm tra kết nối capture card và cáp HDMI.".into()
+                },
+            );
+        };
+        if !hdmi.is_display_audio {
+            return Err(
+                "Thiết bị đã chọn không phải đầu ra HDMI / DisplayPort của capture card. Chọn đúng đầu ra, không chọn loa USB.".into(),
+            );
+        }
         if !config.hdmi_device.is_empty() && config.hdmi_device == config.listening_device {
             return Err("Đầu ra HDMI và loa nghe đang chọn cùng thiết bị. Chọn đầu ra capture card ở mục Đầu ra HDMI; giữ loa USB ở mục Loa / tai nghe.".into());
-        }
-        let devices = audio::list_devices()?;
-        if !devices
-            .iter()
-            .any(|device| device.id == config.hdmi_device && device.is_display_audio)
-        {
-            return Err(
-                "Chọn đầu ra HDMI / DisplayPort của capture card đang kết nối; không chọn loa USB."
-                    .into(),
-            );
         }
         if devices
             .iter()

@@ -367,6 +367,82 @@ struct State {
     profile_guard: Option<display_profiles::Guard>,
     profile_resume: [bool; 2],
 }
+fn refreshed_audio_choice(
+    previous: &[audio::AudioDevice],
+    current: &[audio::AudioDevice],
+    selected: &str,
+    display_audio_only: bool,
+) -> String {
+    if selected.is_empty() {
+        return String::new();
+    }
+    if let Some(device) = current
+        .iter()
+        .find(|device| device.id == selected && (!display_audio_only || device.is_display_audio))
+    {
+        return device.id.clone();
+    }
+    let Some(previous) = previous
+        .iter()
+        .find(|device| device.id == selected && (!display_audio_only || device.is_display_audio))
+    else {
+        return selected.to_string();
+    };
+    let mut matches = current
+        .iter()
+        .filter(|device| device.name == previous.name)
+        .filter(|device| !display_audio_only || device.is_display_audio);
+    let Some(device) = matches.next() else {
+        return selected.to_string();
+    };
+    if matches.next().is_some() {
+        selected.to_string()
+    } else {
+        device.id.clone()
+    }
+}
+#[cfg(test)]
+mod audio_choice_tests {
+    use super::*;
+
+    fn device(id: &str, name: &str, is_display_audio: bool) -> audio::AudioDevice {
+        audio::AudioDevice {
+            id: id.into(),
+            name: name.into(),
+            is_default: false,
+            is_display_audio,
+        }
+    }
+
+    #[test]
+    fn refresh_rebinds_only_unique_names_and_preserves_unavailable_selection() {
+        let old = [device("old-hdmi", "Capture Audio", true)];
+        let current = [
+            device("new-hdmi", "Capture Audio", true),
+            device("usb", "USB speakers", false),
+        ];
+
+        assert_eq!(
+            refreshed_audio_choice(&old, &current, "old-hdmi", true),
+            "new-hdmi"
+        );
+        assert_eq!(refreshed_audio_choice(&old, &current, "usb", false), "usb");
+        assert_eq!(
+            refreshed_audio_choice(&old, &current, "missing", true),
+            "missing"
+        );
+        assert_eq!(refreshed_audio_choice(&old, &current, "usb", true), "usb");
+
+        let ambiguous = [
+            device("capture-a", "Capture Audio", true),
+            device("capture-b", "Capture Audio", true),
+        ];
+        assert_eq!(
+            refreshed_audio_choice(&old, &ambiguous, "old-hdmi", true),
+            "old-hdmi"
+        );
+    }
+}
 fn secondary_video_bounds(id: usize, width: i32, height: i32, wide: bool) -> Option<[i32; 4]> {
     let (source_width, quality_x, quality_width, buffer_x, buffer_width, row_y) = if wide {
         let source = (width - 24) * 42 / 100;
@@ -2144,7 +2220,7 @@ impl State {
     }
     fn refresh(&mut self) -> Result<(), String> {
         self.displays = video::list_displays()?;
-        self.devices = audio::list_devices()?;
+        self.refresh_audio_devices()?;
         self.windows = application_windows();
         self.restore_source();
         self.display_choices();
@@ -2156,6 +2232,62 @@ impl State {
         self.source_windows();
         self.layout();
         Ok(())
+    }
+    fn refresh_audio_devices(&mut self) -> Result<(), String> {
+        if let Some(device) = picked(self.hwnd, HDMI)
+            .and_then(|row| self.hdmi_rows.get(row))
+            .and_then(|i| self.devices.get(*i))
+        {
+            self.config.hdmi_device = device.id.clone();
+        }
+        if let Some(device) = picked(self.hwnd, LISTEN).and_then(|i| self.devices.get(i)) {
+            self.config.listening_device = device.id.clone();
+        }
+
+        let devices = audio::list_devices()?;
+        let hdmi = refreshed_audio_choice(&self.devices, &devices, &self.config.hdmi_device, true);
+        let listening = refreshed_audio_choice(
+            &self.devices,
+            &devices,
+            &self.config.listening_device,
+            false,
+        );
+        let changed = hdmi != self.config.hdmi_device || listening != self.config.listening_device;
+        self.config.hdmi_device = hdmi;
+        self.config.listening_device = listening;
+        self.devices = devices;
+        self.audio_device_choices();
+        if changed {
+            self.schedule_save();
+        }
+        Ok(())
+    }
+    fn audio_device_choices(&mut self) {
+        let labels: Vec<_> = self
+            .devices
+            .iter()
+            .map(|d| {
+                format!(
+                    "{}{}",
+                    d.name,
+                    if d.is_default {
+                        " · Mặc định"
+                    } else {
+                        ""
+                    }
+                )
+            })
+            .collect();
+        self.hdmi_choices();
+        choices(
+            self.hwnd,
+            LISTEN,
+            "Chọn loa hoặc tai nghe",
+            &labels,
+            self.devices
+                .iter()
+                .position(|v| v.id == self.config.listening_device),
+        );
     }
     fn refresh_displays(&mut self) -> Result<(), String> {
         let displays = video::list_displays()?;
@@ -2232,31 +2364,7 @@ impl State {
         }
     }
     fn refresh_audio_apps(&mut self) -> Result<(), String> {
-        let labels: Vec<_> = self
-            .devices
-            .iter()
-            .map(|d| {
-                format!(
-                    "{}{}",
-                    d.name,
-                    if d.is_default {
-                        " · Mặc định"
-                    } else {
-                        ""
-                    }
-                )
-            })
-            .collect();
-        self.hdmi_choices();
-        choices(
-            self.hwnd,
-            LISTEN,
-            "Chọn loa hoặc tai nghe",
-            &labels,
-            self.devices
-                .iter()
-                .position(|v| v.id == self.config.listening_device),
-        );
+        self.audio_device_choices();
         self.apps.clear();
         self.app_images.clear();
         let processes = crate::processes::list()?;
@@ -2632,6 +2740,9 @@ impl State {
         if self.closing {
             return Ok(());
         }
+        if matches!(id, HDMI | LISTEN) && notification == CBN_DROPDOWN {
+            return self.refresh_audio_devices();
+        }
         if matches!(id, DISPLAY | TARGET | EDGE_BELOW | EDGE_RIGHT) && notification == CBN_DROPDOWN
         {
             return self.refresh_displays();
@@ -2959,6 +3070,9 @@ impl State {
             }
             self.schedule_save();
             return Ok(());
+        }
+        if matches!(id, BRIDGE | NETWORK) {
+            self.refresh_audio_devices()?;
         }
         self.read()?;
         self.error = None;
