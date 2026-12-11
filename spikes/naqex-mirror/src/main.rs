@@ -29,6 +29,7 @@ fn main() {
                 | "--input-status"
                 | "--ui-smoke"
                 | "--remember-displays"
+                | "--remember-hdmi"
                 | "--obs-preview"
                 | "--edge-check"
                 | "--audio-status"
@@ -54,6 +55,7 @@ fn main() {
                     | "--write-default"
                     | "--input-status"
                     | "--remember-displays"
+                    | "--remember-hdmi"
                     | "--obs-preview"
                     | "--edge-check"
                     | "--audio-status"
@@ -113,6 +115,7 @@ fn execute() -> Result<(), String> {
           --preview: show the secondary-PC video page; resume preview only when previously enabled.\n\
           --startup: Windows sign-in entrypoint; respects saved restore preferences.\n\
           --remember-displays --source NAME --target NAME: remember stable display identities only.\n\
+          --remember-hdmi --device NAME: remember a unique HDMI/DisplayPort audio endpoint.\n\
           --obs-preview [--source NAME] [--fullscreen]: open the local OBS capture projector.\n\
           --audio-status: snapshot running audio counters without restarting workers.\n\
           --quit: stop workers and exit the running desktop app.\n\
@@ -155,9 +158,14 @@ fn execute() -> Result<(), String> {
         println!("AUDIO INVENTORY");
         for device in audio::list_devices()? {
             println!(
-                "{}{}",
+                "{}{}{}",
                 device.name,
-                if device.is_default { " [default]" } else { "" }
+                if device.is_default { " [default]" } else { "" },
+                if device.is_display_audio {
+                    " [HDMI/DisplayPort]"
+                } else {
+                    ""
+                }
             );
         }
         return Ok(());
@@ -222,6 +230,22 @@ fn execute() -> Result<(), String> {
         config.target_monitor_id = target.stable_id.clone();
         config.save(&path)?;
         println!("Đã nhớ danh tính hai màn hình; không khởi chạy luồng.");
+        return Ok(());
+    }
+    if args.iter().any(|v| v == "--remember-hdmi") {
+        let name = value("--device")?.ok_or("Thiếu tên thiết bị sau --device.")?;
+        let devices = audio::list_devices()?;
+        let matches: Vec<_> = devices
+            .iter()
+            .filter(|device| device.is_display_audio && device.name == name)
+            .collect();
+        if matches.len() != 1 {
+            return Err("Tên đầu ra HDMI/DisplayPort không có hoặc không duy nhất.".into());
+        }
+        let mut config = config::Config::load(&path)?;
+        config.hdmi_device = matches[0].id.clone();
+        config.save(&path)?;
+        println!("Đã nhớ đầu ra HDMI/DisplayPort; không khởi chạy luồng.");
         return Ok(());
     }
     if args.iter().any(|v| v == "--obs-preview") {

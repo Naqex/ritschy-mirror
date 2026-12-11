@@ -359,7 +359,7 @@ fn outputs(factory: &IDXGIFactory2) -> Result<Vec<Output>, String> {
                         .get(&name)
                         .map(|x| x.0.clone())
                         .filter(|x| !x.is_empty())
-                        .unwrap_or_else(|| name.clone()),
+                        .unwrap_or_else(|| "Màn hình chưa rõ tên".into()),
                     stable_id: names.get(&name).map(|x| x.1.clone()).unwrap_or_default(),
                     name,
                     width: (desc.DesktopCoordinates.right - desc.DesktopCoordinates.left) as u32,

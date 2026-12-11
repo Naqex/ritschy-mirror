@@ -1,17 +1,25 @@
 # Project status — Naqex Mirror
 
-Updated: 2026-12-07. Owner approved executing the Rust/D3D11/WASAPI dual-PC
+Updated: 2026-12-08. Owner approved executing the Rust/D3D11/WASAPI dual-PC
 design, including selected-app return audio over LAN. After the PC upgrade,
 capture card and Dell now use separate outputs; the old passthrough constraint
 no longer applies. Current main selection is HDR display3 → SDR HD TO USB
-display2. Gaming PC now runs 0.5.15; streaming PC was last deployed with 0.5.12.
+display2. Gaming PC now runs 0.5.16; streaming PC was last deployed with 0.5.12.
 No Computer Use.
 
-The current native source version is 0.5.15. The executable embeds the upstream
+The current native source version is 0.5.16. The executable embeds the upstream
 multi-size icon and product/version metadata; window/taskbar/tray icons share that
 artwork at the current DPI. Desktop/Start Menu shortcuts reference the app icon,
 and the portable kit includes ICO/PNG artwork. Deployment and resource checks
 ran in background with the app kept hidden.
+
+The 0.5.16 PC-upgrade repair refreshed stale monitor identities (HDR source
+DISPLAY3 → SDR capture display HD TO USB) and the capture-card audio endpoint.
+The UI now labels unnamed displays plainly, and `--audio-status` includes the
+current error text. Hidden runtime status confirmed 1920 × 1080 HDR → SDR output,
+the selected HD TO USB audio endpoint, no worker error, and the saved gaming-PC
+startup preferences. The separate streaming-PC receiver was disconnected during
+this check.
 
 The 0.5.14 local monitor profiles are available
 in Màn hình and the tray menu: save a Windows arrangement, apply it, then keep or

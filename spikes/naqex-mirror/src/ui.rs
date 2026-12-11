@@ -4650,6 +4650,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                     "ui": {"page":state.page.title(), "audio":text(state.hwnd, AUDIO_STATS),
                         "video":text(state.hwnd, VIDEO_DETAILS), "capture":text(state.hwnd, OBS_DETAILS),
                         "status":text(state.hwnd, STATUS), "has_error":state.error.is_some(),
+                        "error":state.error,
                         "hdmi_output":text(state.hwnd, HDMI), "listening_output":text(state.hwnd, LISTEN),
                         "usage":text(state.hwnd,USAGE),
                         "usage_sampling":state.usage.as_ref().is_some_and(usage::Sampler::is_active),
